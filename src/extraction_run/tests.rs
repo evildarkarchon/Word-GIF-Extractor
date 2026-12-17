@@ -18,24 +18,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroUsize;
 
-/// Prepares one production request from directly built options.
-///
-/// Extraction run intake owns [`Args`], so a run-level test can name the options it
-/// cares about and leave the rest at their parsed-with-no-flags values. Nothing here
-/// has to know how a flag is spelled.
-fn prepare_request_from(args: Args) -> ExtractionRunRequest {
+/// Prepares one production request from argument strings.
+fn prepare_request(arguments: Vec<String>) -> ExtractionRunRequest {
+    let args = Args::try_parse_from(arguments).expect("test arguments should parse");
     let prepared = extraction_run_intake::prepare(args, no_fallback_directory)
         .expect("Extraction run intake should succeed");
-    assert!(prepared.notices.is_empty());
+    assert!(prepared.defaulted_input.is_none());
     prepared.request
-}
-
-/// Prepares one production request from argument strings.
-///
-/// The tests still using this predate intake owning the argument structure; they
-/// convert to [`prepare_request_from`] separately, one behaviour at a time.
-fn prepare_request(arguments: Vec<String>) -> ExtractionRunRequest {
-    prepare_request_from(Args::try_parse_from(arguments).expect("test arguments should parse"))
 }
 
 /// Borrows produced-output facts from one semantic run outcome.

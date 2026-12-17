@@ -1,9 +1,10 @@
 //! Extraction run presentation: Extraction run observations rendered for a terminal.
 //!
-//! This module owns every word the tool says: progress display, Document selection
-//! progress and diagnostics, per-document errors and warnings, pre-run notices,
-//! intake error wording, and the four terminal summary templates. It owns none of
-//! the decisions behind them — outcome classification and observation ordering
+//! This module owns run-time terminal wording: progress display, Document selection
+//! progress and diagnostics, per-document errors and warnings, the defaulted-input
+//! notice, and the four terminal summary templates. It owns none of the decisions
+//! behind them — CLI option parsing and option-validation wording belong to
+//! Extraction run intake, while outcome classification and observation ordering
 //! belong to the Extraction run.
 //!
 //! # The output destination
@@ -18,8 +19,8 @@
 //! suspension without reaching into a progress display afterwards.
 //!
 //! Routing the two text streams through the progress library instead was rejected:
-//! it collapses the standard-output and standard-error split that pre-run notice
-//! behaviour depends on, which would be a behaviour change rather than a move.
+//! it collapses the standard-output and standard-error split that defaulted-input
+//! notice behaviour depends on, which would be a behaviour change rather than a move.
 //!
 //! # What the progress display may carry
 //!
@@ -34,50 +35,15 @@
 
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use anyhow::Result;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle, TermLike};
 
-use crate::conversion::ConversionPolicyError;
 use crate::document_extraction::DocumentExtractionWarning;
-use crate::extraction_run_intake::{
-    Args, ExtractionRunIntakeError, PreRunNotice, PreparedExtractionRun,
-};
 use crate::extraction_run_observation::{
     DocumentDiscoveryScope, EpubDeclarationPurpose, ExtractionOutputKind, ExtractionRunObservation,
     ExtractionRunObserver, ExtractionRunOutcome,
 };
-
-/// Runs one extraction end to end and renders it to the supplied destination.
-///
-/// This is the whole of what the binary does after `clap` has parsed its
-/// arguments. Intake failures are returned rather than rendered here: the process
-/// exit path already prints a returned error, and returning one keeps the failure
-/// wording out of the destination a caller is capturing.
-///
-/// A run that got past intake returns its exit status: [`ExitCode::FAILURE`]
-/// exactly when at least one selected document failed to extract or one requested
-/// input was rejected as missing or unsupported -- the same runs that printed an
-/// error line -- and [`ExitCode::SUCCESS`] otherwise, including when no documents
-/// or no images were found: finding nothing is an answer rather than a failure.
-/// ADR-0028 records the rule.
-pub fn run_cli(args: Args, output: TerminalOutput) -> Result<ExitCode> {
-    let PreparedExtractionRun { request, notices } =
-        crate::extraction_run_intake::prepare(args, std::env::current_dir)
-            .map_err(render_intake_error)?;
-
-    let mut presentation = ExtractionRunPresentation::new(output);
-    presentation.render_pre_run_notices(notices);
-    let outcome = crate::extraction_run::run(request, &mut presentation);
-
-    Ok(if outcome.reported_an_error() {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    })
-}
 
 /// One thing a captured run did to its terminal, in the order it did it.
 ///
@@ -444,34 +410,6 @@ fn epub_filter_description(title: Option<&str>, author: Option<&str>) -> String 
     }
 }
 
-/// Renders typed Extraction run intake failures using CLI-specific wording.
-fn render_intake_error(error: ExtractionRunIntakeError) -> anyhow::Error {
-    match error {
-        ExtractionRunIntakeError::CurrentDirectory(error) => error.into(),
-        // The flag spellings below are checked against `Args` by a guard test, so a
-        // renamed flag fails that test instead of leaving this wording stale.
-        //
-        // From the command line, `clap` rejects an out-of-range quality and the
-        // quality/lossless conflict before intake runs, so only the other two arms
-        // are reached there. All four stay: the Conversion policy validates
-        // independently of `clap`, and an `Args` built directly reaches every arm.
-        ExtractionRunIntakeError::ConversionPolicy(error) => match error {
-            ConversionPolicyError::QualityOutOfRange { quality } => {
-                anyhow::anyhow!("--quality must be between 1 and 100 (got {quality})")
-            }
-            ConversionPolicyError::QualityUnsupportedForPng => anyhow::anyhow!(
-                "--quality cannot be used with --convert png (PNG is a lossless format)"
-            ),
-            ConversionPolicyError::LosslessUnsupportedForTarget { .. } => {
-                anyhow::anyhow!("--lossless can only be used with --convert webp")
-            }
-            ConversionPolicyError::LosslessConflictsWithQuality => {
-                anyhow::anyhow!("--lossless cannot be used with --quality")
-            }
-        },
-    }
-}
-
 /// The phase whose observations drew the progress display that is currently live.
 ///
 /// The tag records who drew the display, not where that phase falls in the run:
@@ -493,8 +431,9 @@ struct LiveDisplay {
 
 /// Renders cohesive live Extraction run observations into one terminal destination.
 ///
-/// Crate-visible on purpose: the library publishes [`run_cli`] and the destination
-/// it renders into, not the renderer. Only in-crate tests construct one directly.
+/// Crate-visible on purpose: the library publishes [`crate::run_cli`] and the
+/// destination it renders into, not the renderer. Only [`crate::run_cli`] and
+/// in-crate tests construct one directly.
 ///
 /// Phases never overlap, so a single slot holds whichever progress display is
 /// live. Every direct write to standard error suspends that display, whichever
@@ -536,23 +475,15 @@ impl ExtractionRunPresentation {
         self.live = Some(LiveDisplay { phase, bar });
     }
 
-    /// Renders the ordered facts intake produced before the run started.
+    /// Renders the defaulted-input notice when intake fell back to the working directory.
     ///
     /// The defaulted-input notice is normal output, so it goes to standard output.
-    /// A notice that reported a problem would belong on standard error instead; the
-    /// one that did, an ignored format token, became a parse error (ADR-0027). No
-    /// progress display exists yet, so no write needs suspending.
-    pub(crate) fn render_pre_run_notices(&mut self, notices: Vec<PreRunNotice>) {
-        for notice in notices {
-            match notice {
-                PreRunNotice::DefaultedInput { path } => {
-                    self.output.print(&format!(
-                        "No input path specified, using current directory: {}",
-                        path.display()
-                    ));
-                }
-            }
-        }
+    /// No progress display exists yet, so no write needs suspending.
+    pub(crate) fn render_defaulted_input(&mut self, path: &Path) {
+        self.output.print(&format!(
+            "No input path specified, using current directory: {}",
+            path.display()
+        ));
     }
 
     /// Creates one progress bar already drawing to this run's destination.
