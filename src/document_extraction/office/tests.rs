@@ -1,8 +1,8 @@
 //! Tests for Office document processing.
 
 use super::*;
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::ImageWriteWarning;
 use crate::test_support::{
     MINIMAL_PNG, file_names_in, pipeline_accepting, temp_test_dir, write_docx,
     write_extension_fallback_docx,
@@ -28,7 +28,7 @@ fn returns_extension_fallback_warning_fact() {
     assert_eq!(result.tally.emitted(), 1);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ExtensionFallback {
+        vec![DocumentExtractionWarning::ExtensionFallback {
             source_name: "word/media/image1.png".to_string(),
             format: ImageFormat::Png,
         }]

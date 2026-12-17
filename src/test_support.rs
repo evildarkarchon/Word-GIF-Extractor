@@ -38,13 +38,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 
 use crate::conversion::{ConversionPolicy, ConversionRequest, ConversionTarget};
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::document_search_surface::{
     DocumentSearchSurface, DocumentSearchTraversal, InspectedKind, TraversalFailure, TraversedEntry,
 };
 use crate::epub_declarations::{EpubDeclarationError, EpubDeclarationSource, EpubDeclarations};
 use crate::extraction_run_observation::{ExtractionRunObservation, ExtractionRunObserver};
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::{ImageWritePipeline, ImageWritePolicy, ImageWriteWarning};
+use crate::image_write_pipeline::{ImageWritePipeline, ImageWritePolicy};
 
 /// A temporary test path, removed when a passing test drops it.
 ///
@@ -707,11 +708,11 @@ pub(crate) fn pipeline_converting(
 ///
 /// Every other warning kind is skipped, so a test can pin which resources failed to
 /// be acquired without restating each failure's detail text.
-pub(crate) fn acquisition_failure_sources(warnings: &[ImageWriteWarning]) -> Vec<&str> {
+pub(crate) fn acquisition_failure_sources(warnings: &[DocumentExtractionWarning]) -> Vec<&str> {
     warnings
         .iter()
         .filter_map(|warning| match warning {
-            ImageWriteWarning::ArchiveImageAcquisitionFailed { source_name, .. } => {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed { source_name, .. } => {
                 Some(source_name.as_str())
             }
             _ => None,

@@ -11,7 +11,7 @@ use crate::document_extraction::{ApplicableOutcomeFacts, DocumentExtractionFacts
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
 use crate::extraction_run_observation::{ConversionFacts, ExtractionRunOutcomeAccumulator};
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::ImageWriteWarning;
+use crate::image_size_limit::ImageSizeLimit;
 use crate::test_support::{MINIMAL_PNG, temp_test_dir, write_docx};
 use crate::{Args, run_cli};
 
@@ -342,72 +342,121 @@ fn skipped_duplicate_names_both_epubs_and_suspends_the_deduplication_bar() {
     );
 }
 
-/// Verifies warning presentation adds one prefix and the document path, and
-/// suspends the extraction bar.
-///
-/// The stable body stays owned by Document extraction, so the warning is
-/// fabricated through its test entry point and the assertions compare against
-/// that value rather than restating any wording. The observations are the ones
-/// the run emits around one warned document.
+/// Verifies all eight Document extraction warning variants render with exact
+/// wording, a single `Warning:` prefix, the originating document path, standard
+/// error routing, and progress-display suspension.
 #[test]
-fn document_warning_presentation_adds_prefix_and_path_and_suspends_extraction_progress() {
+fn document_warnings_render_exact_wording_prefix_path_stderr_and_suspend_progress() {
     let document_path = PathBuf::from("documents").join("warned.docx");
-    let warning = DocumentExtractionWarning::fabricated(ImageWriteWarning::ExtensionFallback {
-        source_name: "word/media/only.png".to_string(),
-        format: ImageFormat::Png,
-    });
-    let (output, capture) = TerminalOutput::captured();
-    let mut presentation = ExtractionRunPresentation::new(output);
+    let expected_prefix = format!("Warning: {}: ", document_path.display());
+    let cases = [
+        (
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+                source_name: "OEBPS/images/missing.png".to_string(),
+                detail: "EPUB resource not found: OEBPS/images/missing.png".to_string(),
+            },
+            "Could not read archive resource 'OEBPS/images/missing.png': EPUB resource not found: OEBPS/images/missing.png",
+        ),
+        (
+            DocumentExtractionWarning::ExtensionFallback {
+                source_name: "word/media/only.png".to_string(),
+                format: ImageFormat::Png,
+            },
+            "Magic detection failed for word/media/only.png; falling back to .png extension",
+        ),
+        (
+            DocumentExtractionWarning::CoverDefaultToJpeg {
+                mime: "application/x-cover-art".to_string(),
+            },
+            "Cover image MIME 'application/x-cover-art' could not be identified; defaulting to .jpg extension.",
+        ),
+        (
+            DocumentExtractionWarning::UnsupportedCoverFormat {
+                format: ImageFormat::Png,
+            },
+            "Cover image format 'png' not in allowed formats, skipping.",
+        ),
+        (
+            DocumentExtractionWarning::ImageSizeLimitExceeded {
+                source_name: "word/media/huge.png".to_string(),
+                limit: ImageSizeLimit::DEFAULT,
+            },
+            "Skipping word/media/huge.png: larger than the 256 MiB image size limit (raise it with --max-image-size)",
+        ),
+        (
+            DocumentExtractionWarning::ConversionSkipped {
+                source_name: "word/media/vector.svg".to_string(),
+                format: ImageFormat::Svg,
+            },
+            "Skipping conversion for word/media/vector.svg (svg format not supported for conversion)",
+        ),
+        (
+            DocumentExtractionWarning::AnimatedConversionSkipped {
+                source_name: "word/media/anim.gif".to_string(),
+                format: ImageFormat::Gif,
+            },
+            "Skipping conversion for word/media/anim.gif (animated GIF; converting would keep only its first frame)",
+        ),
+        (
+            DocumentExtractionWarning::ConversionFailed {
+                source_name: "word/media/corrupt.png".to_string(),
+                detail: "Failed to decode image".to_string(),
+            },
+            "Conversion failed for word/media/corrupt.png: Failed to decode image",
+        ),
+    ];
 
-    for observation in [
-        ExtractionRunObservation::ExtractionStarted {
-            total: 1,
-            cover_only: false,
-        },
-        ExtractionRunObservation::DocumentStarted {
-            path: document_path.clone(),
-            display_name: "warned.docx".to_string(),
-        },
-        ExtractionRunObservation::DocumentWarning {
-            path: document_path.clone(),
-            warning: warning.clone(),
-        },
-        ExtractionRunObservation::DocumentFinished {
-            path: document_path.clone(),
-        },
-        ExtractionRunObservation::Terminal(produced_outcome(
-            ExtractionOutputKind::Images,
-            1,
-            1,
-            None,
-            None,
-        )),
-    ] {
-        presentation.on_observation(observation);
+    for (warning, expected_body) in cases {
+        let (output, capture) = TerminalOutput::captured();
+        let mut presentation = ExtractionRunPresentation::new(output);
+
+        for observation in [
+            ExtractionRunObservation::ExtractionStarted {
+                total: 1,
+                cover_only: false,
+            },
+            ExtractionRunObservation::DocumentStarted {
+                path: document_path.clone(),
+                display_name: "warned.docx".to_string(),
+            },
+            ExtractionRunObservation::DocumentWarning {
+                path: document_path.clone(),
+                warning,
+            },
+            ExtractionRunObservation::DocumentFinished {
+                path: document_path.clone(),
+            },
+            ExtractionRunObservation::Terminal(produced_outcome(
+                ExtractionOutputKind::Images,
+                1,
+                1,
+                None,
+                None,
+            )),
+        ] {
+            presentation.on_observation(observation);
+        }
+
+        let expected_line = format!("{expected_prefix}{expected_body}");
+        assert!(
+            !expected_body.starts_with("Warning:"),
+            "expected body should carry no duplicate prefix: {expected_body}"
+        );
+        assert_eq!(
+            capture.stderr(),
+            format!("{expected_line}\n"),
+            "warning should render byte-identically on standard error"
+        );
+        assert!(
+            !capture.stdout().contains(&expected_line),
+            "warning must not reach standard output: {}",
+            capture.stdout()
+        );
+        assert!(
+            capture.suspended_around(&expected_line),
+            "the active extraction bar should clear before the warning and redraw after it: {expected_line}"
+        );
     }
-
-    // Stripping exactly one prefix, then the document path, must leave the
-    // transported body untouched. That rules out a missing or doubled prefix and
-    // a missing path without this test knowing what the body says.
-    let rendered = document_warning_line(&document_path, &warning);
-    let after_prefix = rendered
-        .strip_prefix("Warning: ")
-        .expect("the line should open with one warning prefix");
-    assert_eq!(
-        after_prefix.strip_prefix(&format!("{}: ", document_path.display())),
-        Some(warning.get_message()),
-        "the document path should sit between the prefix and the body: {rendered}"
-    );
-    // The same line is what presentation actually wrote, and it went to standard error.
-    assert!(
-        capture.stderr().contains(&rendered),
-        "the warning belongs on standard error: {}",
-        capture.stderr()
-    );
-    assert!(
-        capture.suspended_around(&rendered),
-        "the active extraction bar should clear before the warning and redraw after it"
-    );
 }
 
 /// Finishes an images run of `documents_with_output` one-image documents and
@@ -902,10 +951,10 @@ fn a_run_without_a_terminal_reports_conclusions_warnings_and_summary() {
     let (output, capture) = TerminalOutput::captured_without_terminal();
     let mut presentation = ExtractionRunPresentation::new(output);
     let document_path = PathBuf::from("documents").join("warned.docx");
-    let warning = DocumentExtractionWarning::fabricated(ImageWriteWarning::ExtensionFallback {
+    let warning = DocumentExtractionWarning::ExtensionFallback {
         source_name: "word/media/only.png".to_string(),
         format: ImageFormat::Png,
-    });
+    };
     let outcome = produced_outcome(ExtractionOutputKind::Images, 1, 1, None, None);
     let summary = final_summary_message(&outcome);
 
@@ -921,7 +970,7 @@ fn a_run_without_a_terminal_reports_conclusions_warnings_and_summary() {
         },
         ExtractionRunObservation::DocumentWarning {
             path: document_path.clone(),
-            warning: warning.clone(),
+            warning,
         },
         ExtractionRunObservation::DocumentFinished {
             path: document_path.clone(),
@@ -936,7 +985,10 @@ fn a_run_without_a_terminal_reports_conclusions_warnings_and_summary() {
         .iter()
         .map(|line| TranscriptEntry::Stdout(line.to_string()))
         .chain([
-            TranscriptEntry::Stderr(document_warning_line(&document_path, &warning)),
+            TranscriptEntry::Stderr(format!(
+                "Warning: {}: Magic detection failed for word/media/only.png; falling back to .png extension",
+                document_path.display()
+            )),
             TranscriptEntry::Stdout(summary),
         ])
         .collect::<Vec<_>>();

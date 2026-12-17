@@ -6,9 +6,10 @@ mod office;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::document_selection::SelectedDocument;
 use crate::emitted_image_tally::EmittedImageTally;
-use crate::image_write_pipeline::{ImageWritePipeline, ImageWriteResult, ImageWriteWarning};
+use crate::image_write_pipeline::{ImageWritePipeline, ImageWriteResult};
 
 /// The per-run choice to extract a required EPUB cover, and its fallback.
 ///
@@ -132,8 +133,8 @@ impl ApplicableOutcomeFacts {
 /// The facts are the document's Emitted image tally and its ordered Document
 /// extraction warnings, and nothing derived from them: what the document's output
 /// was for is read off the tally's normal-image and cover totals by whoever needs
-/// it (ADR-0017). Only the warnings are translated at this seam, so callers do not
-/// depend on inner pipeline warning types.
+/// it (ADR-0017), and both the tally and the structured warnings live in leaf
+/// modules shared across the seam without translation (ADR-0035).
 #[derive(Debug)]
 pub(crate) struct DocumentExtractionFacts {
     tally: EmittedImageTally,
@@ -141,24 +142,20 @@ pub(crate) struct DocumentExtractionFacts {
 }
 
 impl DocumentExtractionFacts {
-    /// Hands over the pipeline's tally and translates its warnings at the Document extraction seam.
+    /// Hands over the pipeline's tally and structured warnings directly.
     fn from_image_write_result(result: ImageWriteResult) -> Self {
         Self {
             tally: result.tally,
-            warnings: result
-                .warnings
-                .into_iter()
-                .map(DocumentExtractionWarning::from_image_write_warning)
-                .collect(),
+            warnings: result.warnings,
         }
     }
 
     /// Builds facts from a tally and Document extraction warnings, for tests that script an outcome.
     ///
     /// Nothing is bypassed by assembling the value directly: a tally can only grow
-    /// by recording images, so it carries no invariant left to check, and the
-    /// warnings come from [`DocumentExtractionWarning::fabricated`], which keeps
-    /// their wording owned by the production translation (ADR-0017).
+    /// by recording images, so it carries no invariant left to check, and
+    /// [`DocumentExtractionWarning`] is a structured fact whose terminal wording is
+    /// owned by Extraction run presentation (ADR-0017, as amended by ADR-0035).
     #[cfg(test)]
     pub(crate) fn fabricated(
         tally: EmittedImageTally,
@@ -175,74 +172,6 @@ impl DocumentExtractionFacts {
     /// Returns ordered non-fatal warnings produced before the outcome ended.
     pub(crate) fn get_warnings(&self) -> &[DocumentExtractionWarning] {
         &self.warnings
-    }
-}
-
-/// Opaque non-fatal warning exposed by Document extraction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DocumentExtractionWarning {
-    message: String,
-}
-
-impl DocumentExtractionWarning {
-    /// Exhaustively translates one inner classification into stable Document extraction wording.
-    fn from_image_write_warning(warning: ImageWriteWarning) -> Self {
-        let message = match warning {
-            ImageWriteWarning::ArchiveImageAcquisitionFailed {
-                source_name,
-                detail,
-            } => format!("Could not read archive resource '{source_name}': {detail}"),
-            ImageWriteWarning::ExtensionFallback {
-                source_name,
-                format,
-            } => format!(
-                "Magic detection failed for {source_name}; falling back to .{} extension",
-                format.extension()
-            ),
-            ImageWriteWarning::CoverDefaultToJpeg { mime } => format!(
-                "Cover image MIME '{mime}' could not be identified; defaulting to .jpg extension."
-            ),
-            ImageWriteWarning::UnsupportedCoverFormat { format } => format!(
-                "Cover image format '{}' not in allowed formats, skipping.",
-                format.extension()
-            ),
-            ImageWriteWarning::ImageSizeLimitExceeded { source_name, limit } => format!(
-                "Skipping {source_name}: larger than the {limit} image size limit (raise it with --max-image-size)"
-            ),
-            ImageWriteWarning::ConversionSkipped {
-                source_name,
-                format,
-            } => format!(
-                "Skipping conversion for {source_name} ({} format not supported for conversion)",
-                format.extension()
-            ),
-            ImageWriteWarning::AnimatedConversionSkipped {
-                source_name,
-                format,
-            } => format!(
-                "Skipping conversion for {source_name} (animated {}; converting would keep only its first frame)",
-                format.extension().to_ascii_uppercase()
-            ),
-            ImageWriteWarning::ConversionFailed {
-                source_name,
-                detail,
-            } => format!("Conversion failed for {source_name}: {detail}"),
-        };
-        Self { message }
-    }
-
-    /// Builds a warning from a fabricated Image write warning, for tests that script one.
-    ///
-    /// Delegates to the production translation so the wording stays owned here
-    /// and no test has to restate it to obtain a warning.
-    #[cfg(test)]
-    pub(crate) fn fabricated(warning: ImageWriteWarning) -> Self {
-        Self::from_image_write_warning(warning)
-    }
-
-    /// Returns the stable user-visible wording for this warning fact.
-    pub(crate) fn get_message(&self) -> &str {
-        &self.message
     }
 }
 

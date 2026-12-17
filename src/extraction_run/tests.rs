@@ -1,14 +1,12 @@
 //! Tests for the extraction run workflow.
 
 use super::*;
-use crate::document_extraction::{
-    DocumentExtractionError, DocumentExtractionFacts, DocumentExtractionWarning,
-};
+use crate::document_extraction::{DocumentExtractionError, DocumentExtractionFacts};
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
 use crate::extraction_run_intake::{self, Args};
 use crate::extraction_run_observation::{DocumentDiscoveryScope, ProducedOutput};
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::ImageWriteWarning;
 use crate::test_support::{
     DeclaredEpubDeclarations, InMemorySearchSurface, RecordingRunObserver,
     SilentExtractionRunObserver, no_fallback_directory, temp_test_dir, write_epub_document,
@@ -152,29 +150,19 @@ fn one_cover() -> EmittedImageTally {
 }
 
 /// Returns the warning the Image write pipeline records when magic detection fails for one archive entry.
-///
-/// Built as an Image write pipeline fact rather than as wording, so the stable message
-/// stays owned by Document extraction's translation.
-fn extension_fallback(source_name: &str) -> ImageWriteWarning {
-    ImageWriteWarning::ExtensionFallback {
+fn extension_fallback(source_name: &str) -> DocumentExtractionWarning {
+    DocumentExtractionWarning::ExtensionFallback {
         source_name: source_name.to_string(),
         format: ImageFormat::Png,
     }
 }
 
-/// Fabricates Document extraction facts from a tally and Image write warnings.
-///
-/// Each warning goes through Document extraction's warning entry point, so its
-/// wording is translated exactly as a real one's is. The tally needs
-/// no translation: Document extraction hands it over as it is (ADR-0017).
-fn facts(tally: EmittedImageTally, warnings: Vec<ImageWriteWarning>) -> DocumentExtractionFacts {
-    DocumentExtractionFacts::fabricated(
-        tally,
-        warnings
-            .into_iter()
-            .map(DocumentExtractionWarning::fabricated)
-            .collect(),
-    )
+/// Fabricates Document extraction facts from a tally and structured Document extraction warnings.
+fn facts(
+    tally: EmittedImageTally,
+    warnings: Vec<DocumentExtractionWarning>,
+) -> DocumentExtractionFacts {
+    DocumentExtractionFacts::fabricated(tally, warnings)
 }
 
 /// Fabricates a completed outcome from a tally, with no warnings.
@@ -876,8 +864,8 @@ fn run_retains_partial_facts_and_continues_after_document_failure() {
         })
         .collect();
     assert_eq!(warning_indices.len(), 2);
-    // Wording belongs to Document extraction; the run only has to keep both
-    // distinct opaque values instead of collapsing them into one.
+    // Wording belongs to Extraction run presentation; the run only has to keep
+    // both distinct structured warnings instead of collapsing them into one.
     let warnings: Vec<_> = warning_indices
         .iter()
         .map(|index| match &observer.observations[*index] {
@@ -925,12 +913,12 @@ fn run_retains_partial_facts_and_continues_after_document_failure() {
     assert_single_terminal_observation(&observer, &outcome);
 }
 
-/// Verifies the run transports opaque warning values with their document paths.
+/// Verifies the run transports structured warning values with their document paths.
 ///
-/// Stable wording is owned by Document extraction, so this asserts only the
-/// carried value, its path, its multiplicity, and its observation position.
+/// Terminal wording is owned by Extraction run presentation, so this asserts
+/// only the carried value, its path, its multiplicity, and its observation position.
 #[test]
-fn run_carries_opaque_document_extraction_warnings_with_originating_paths() {
+fn run_carries_document_extraction_warnings_with_originating_paths() {
     let first_path = PathBuf::from("first.docx");
     let second_path = PathBuf::from("second.docx");
     let surface = InMemorySearchSurface::new()

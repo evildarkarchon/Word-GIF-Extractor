@@ -209,9 +209,9 @@ fn run_with(
             DocumentExtractionOutcome::Completed(facts) => (facts, None),
             DocumentExtractionOutcome::Failed { facts, error } => (facts, Some(error)),
         };
-        // Warnings are forwarded as opaque Document extraction values in their
-        // retained order, before any document error, so the run never becomes a
-        // second owner of warning wording.
+        // Warnings are forwarded as structured Document extraction facts in their
+        // retained order, before any document error; terminal wording belongs to
+        // Extraction run presentation (ADR-0035).
         for warning in facts.get_warnings() {
             observer.on_observation(ExtractionRunObservation::DocumentWarning {
                 path: path.clone(),

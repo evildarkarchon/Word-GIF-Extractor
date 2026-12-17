@@ -5,10 +5,11 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
 
-use super::{AcceptedImage, ImageWriteWarning};
+use super::AcceptedImage;
 
 // SVG inspection searches 1,024 bytes after an optional three-byte UTF-8 BOM.
 pub(super) const FORMAT_EVIDENCE_LIMIT: u64 = 1027;
@@ -159,7 +160,7 @@ struct IdentifiedImage {
 #[derive(Debug, PartialEq)]
 pub(super) struct DiscoveredImage<T = AcceptedImage> {
     pub(super) outcome: ArchiveImageDiscoveryOutcome<T>,
-    pub(super) warnings: Vec<ImageWriteWarning>,
+    pub(super) warnings: Vec<DocumentExtractionWarning>,
 }
 
 /// Purpose-independent completion state from one archive source discovery attempt.
@@ -339,13 +340,13 @@ pub(super) enum PayloadShortfall {
 }
 
 impl PayloadShortfall {
-    /// Words this shortfall as the warning fact for the source named `source_name`.
-    pub(super) fn into_warning(self, source_name: &str) -> ImageWriteWarning {
+    /// Turns this shortfall into the warning fact for the source named `source_name`.
+    pub(super) fn into_warning(self, source_name: &str) -> DocumentExtractionWarning {
         match self {
             Self::Unreadable(error) => {
-                ImageWriteWarning::archive_image_acquisition_failed(source_name, error)
+                DocumentExtractionWarning::archive_image_acquisition_failed(source_name, error)
             }
-            Self::ExceedsLimit(limit) => ImageWriteWarning::ImageSizeLimitExceeded {
+            Self::ExceedsLimit(limit) => DocumentExtractionWarning::ImageSizeLimitExceeded {
                 source_name: source_name.to_string(),
                 limit,
             },
@@ -447,7 +448,7 @@ pub(super) fn identify_image<'reader>(
     let mut warnings = Vec::new();
     let mut data = Vec::new();
     if let Err(error) = reader.take(FORMAT_EVIDENCE_LIMIT).read_to_end(&mut data) {
-        warnings.push(ImageWriteWarning::archive_image_acquisition_failed(
+        warnings.push(DocumentExtractionWarning::archive_image_acquisition_failed(
             source.diagnostic_name(),
             error,
         ));
@@ -468,7 +469,7 @@ pub(super) fn identify_image<'reader>(
                 };
             }
             ImageWritePurpose::RequiredCover { declared_mime } => {
-                warnings.push(ImageWriteWarning::CoverDefaultToJpeg {
+                warnings.push(DocumentExtractionWarning::CoverDefaultToJpeg {
                     mime: declared_mime.clone(),
                 });
                 (ImageFormat::Jpg, None)
@@ -479,7 +480,7 @@ pub(super) fn identify_image<'reader>(
     match evidence {
         Some(IdentificationEvidence::SourcePathExtension) => {
             if let Some(source_name) = source.path_evidence_name() {
-                warnings.push(ImageWriteWarning::ExtensionFallback {
+                warnings.push(DocumentExtractionWarning::ExtensionFallback {
                     source_name: source_name.to_string(),
                     format,
                 });
@@ -494,7 +495,7 @@ pub(super) fn identify_image<'reader>(
             // A filtered normal image is an ordinary non-match, so it completes silently.
             ImageWritePurpose::NormalImage { .. } => {}
             ImageWritePurpose::RequiredCover { .. } => {
-                warnings.push(ImageWriteWarning::UnsupportedCoverFormat { format });
+                warnings.push(DocumentExtractionWarning::UnsupportedCoverFormat { format });
             }
         }
         return DiscoveredImage {

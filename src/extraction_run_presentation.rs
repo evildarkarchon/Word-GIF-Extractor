@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle, TermLike};
 
-use crate::document_extraction::DocumentExtractionWarning;
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::extraction_run_observation::{
     DocumentDiscoveryScope, EpubDeclarationPurpose, ExtractionOutputKind, ExtractionRunObservation,
     ExtractionRunObserver, ExtractionRunOutcome,
@@ -756,8 +756,8 @@ impl ExtractionRunObserver for ExtractionRunPresentation {
                 ));
             }
             ExtractionRunObservation::DocumentWarning { path, warning } => {
-                // Presentation adds the prefix and the document path; the body stays
-                // owned by Document extraction and is never reworded here.
+                // Presentation owns all Document extraction warning wording, prefixing
+                // each line with `Warning:` and the originating document path (ADR-0035).
                 self.print_error_suspended(&document_warning_line(&path, &warning));
             }
             ExtractionRunObservation::DocumentFinished { .. } => {
@@ -772,14 +772,63 @@ impl ExtractionRunObserver for ExtractionRunPresentation {
     }
 }
 
-/// Builds the terminal line shown for one opaque Document extraction warning.
+/// Builds the terminal line shown for one Document extraction warning.
 ///
-/// Presentation adds the `Warning:` prefix and the originating document's path;
-/// the body is read unchanged from the warning value. The path is needed because
-/// warning bodies name archive entries, and entry names such as
+/// Presentation adds the `Warning:` prefix and the originating document's path,
+/// and renders the structured warning's body (ADR-0035). The path is needed
+/// because warning bodies name archive entries, and entry names such as
 /// `word/media/image1.png` repeat in nearly every document of a batch.
 fn document_warning_line(path: &Path, warning: &DocumentExtractionWarning) -> String {
-    format!("Warning: {}: {}", path.display(), warning.get_message())
+    format!(
+        "Warning: {}: {}",
+        path.display(),
+        document_warning_body(warning)
+    )
+}
+
+/// Renders the user-visible body for one structured Document extraction warning.
+fn document_warning_body(warning: &DocumentExtractionWarning) -> String {
+    match warning {
+        DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+            source_name,
+            detail,
+        } => format!("Could not read archive resource '{source_name}': {detail}"),
+        DocumentExtractionWarning::ExtensionFallback {
+            source_name,
+            format,
+        } => format!(
+            "Magic detection failed for {source_name}; falling back to .{} extension",
+            format.extension()
+        ),
+        DocumentExtractionWarning::CoverDefaultToJpeg { mime } => format!(
+            "Cover image MIME '{mime}' could not be identified; defaulting to .jpg extension."
+        ),
+        DocumentExtractionWarning::UnsupportedCoverFormat { format } => format!(
+            "Cover image format '{}' not in allowed formats, skipping.",
+            format.extension()
+        ),
+        DocumentExtractionWarning::ImageSizeLimitExceeded { source_name, limit } => format!(
+            "Skipping {source_name}: larger than the {limit} image size limit (raise it with --max-image-size)"
+        ),
+        DocumentExtractionWarning::ConversionSkipped {
+            source_name,
+            format,
+        } => format!(
+            "Skipping conversion for {source_name} ({} format not supported for conversion)",
+            format.extension()
+        ),
+        DocumentExtractionWarning::AnimatedConversionSkipped {
+            source_name,
+            format,
+        } => format!(
+            "Skipping conversion for {source_name} (animated {}; converting would keep only its first frame)",
+            format.extension().to_ascii_uppercase()
+        ),
+        DocumentExtractionWarning::ConversionFailed {
+            source_name,
+            detail,
+        } => format!("Conversion failed for {source_name}: {detail}"),
+    }
 }
 
 /// Builds the final extraction summary shown in the terminal.

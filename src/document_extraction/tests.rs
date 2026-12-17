@@ -25,15 +25,6 @@ fn conversion_policy(target: ConversionTarget) -> ConversionPolicy {
     .expect("test conversion policy should be valid")
 }
 
-/// Returns stable warning bodies in their retained Document extraction order.
-fn warning_messages(facts: &DocumentExtractionFacts) -> Vec<&str> {
-    facts
-        .get_warnings()
-        .iter()
-        .map(DocumentExtractionWarning::get_message)
-        .collect()
-}
-
 /// Returns the document's normal-image and cover totals, which together say what its output was for.
 ///
 /// `(n, 0)` with `n > 0` is output that included normal images, `(0, n)` is
@@ -145,12 +136,11 @@ fn failed_extraction_retains_document_extraction_facts() {
 
     assert_eq!(normal_images_and_covers(&facts), (1, 0));
     assert_eq!(
-        facts
-            .get_warnings()
-            .iter()
-            .map(DocumentExtractionWarning::get_message)
-            .collect::<Vec<_>>(),
-        vec!["Magic detection failed for word/media/first.png; falling back to .png extension"]
+        facts.get_warnings(),
+        &[DocumentExtractionWarning::ExtensionFallback {
+            source_name: "word/media/first.png".to_string(),
+            format: ImageFormat::Png,
+        }]
     );
     assert!(
         error
@@ -161,8 +151,8 @@ fn failed_extraction_retains_document_extraction_facts() {
 }
 
 #[test]
-fn docx_warning_bodies_keep_source_format_detail_multiplicity_and_phase_order() {
-    let temp_dir = temp_test_dir("document-extraction", "docx-warning-bodies");
+fn docx_warnings_keep_source_format_detail_multiplicity_and_phase_order() {
+    let temp_dir = temp_test_dir("document-extraction", "docx-warnings");
     fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
     let input_path = temp_dir.join("sample.docx");
     let output_dir = temp_dir.join("output");
@@ -197,13 +187,28 @@ fn docx_warning_bodies_keep_source_format_detail_multiplicity_and_phase_order() 
     assert_eq!(tally.converted(), 0);
     assert_eq!(tally.conversion_skipped(), 4);
     assert_eq!(
-        warning_messages(&facts),
-        vec![
-            "Magic detection failed for word/media/extension.png; falling back to .png extension",
-            "Skipping conversion for word/media/extension.png (png format not supported for conversion)",
-            "Conversion failed for word/media/corrupt-one.png: Failed to decode image",
-            "Conversion failed for word/media/corrupt-two.png: Failed to decode image",
-            "Skipping conversion for word/media/vector.svg (svg format not supported for conversion)",
+        facts.get_warnings(),
+        &[
+            DocumentExtractionWarning::ExtensionFallback {
+                source_name: "word/media/extension.png".to_string(),
+                format: ImageFormat::Png,
+            },
+            DocumentExtractionWarning::ConversionSkipped {
+                source_name: "word/media/extension.png".to_string(),
+                format: ImageFormat::Png,
+            },
+            DocumentExtractionWarning::ConversionFailed {
+                source_name: "word/media/corrupt-one.png".to_string(),
+                detail: "Failed to decode image".to_string(),
+            },
+            DocumentExtractionWarning::ConversionFailed {
+                source_name: "word/media/corrupt-two.png".to_string(),
+                detail: "Failed to decode image".to_string(),
+            },
+            DocumentExtractionWarning::ConversionSkipped {
+                source_name: "word/media/vector.svg".to_string(),
+                format: ImageFormat::Svg,
+            },
         ]
     );
 }
@@ -244,17 +249,23 @@ fn epub_normal_image_conversion_warnings_name_each_source_image() {
 
     assert_eq!(facts.get_tally().conversion_skipped(), 2);
     assert_eq!(
-        warning_messages(&facts),
-        vec![
-            "Conversion failed for OEBPS/images/first.png: Failed to decode image",
-            "Conversion failed for OEBPS/images/second.png: Failed to decode image",
+        facts.get_warnings(),
+        &[
+            DocumentExtractionWarning::ConversionFailed {
+                source_name: "OEBPS/images/first.png".to_string(),
+                detail: "Failed to decode image".to_string(),
+            },
+            DocumentExtractionWarning::ConversionFailed {
+                source_name: "OEBPS/images/second.png".to_string(),
+                detail: "Failed to decode image".to_string(),
+            },
         ]
     );
 }
 
 #[test]
-fn epub_cover_warning_bodies_keep_declared_mime_and_filtered_format() {
-    let temp_dir = temp_test_dir("document-extraction", "epub-cover-discovery-warning-bodies");
+fn epub_cover_warnings_keep_declared_mime_and_filtered_format() {
+    let temp_dir = temp_test_dir("document-extraction", "epub-cover-discovery-warnings");
     fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
 
     let unidentified_path = temp_dir.join("unidentified.epub");
@@ -280,10 +291,10 @@ fn epub_cover_warning_bodies_keep_declared_mime_and_filtered_format() {
         panic!("unidentified required cover should default and complete");
     };
     assert_eq!(
-        warning_messages(&unidentified_facts),
-        vec![
-            "Cover image MIME 'application/x-cover-art' could not be identified; defaulting to .jpg extension."
-        ]
+        unidentified_facts.get_warnings(),
+        &[DocumentExtractionWarning::CoverDefaultToJpeg {
+            mime: "application/x-cover-art".to_string(),
+        }]
     );
     assert_eq!(normal_images_and_covers(&unidentified_facts), (0, 1));
 
@@ -305,8 +316,10 @@ fn epub_cover_warning_bodies_keep_declared_mime_and_filtered_format() {
         panic!("filtered required cover should complete without emission");
     };
     assert_eq!(
-        warning_messages(&filtered_facts),
-        vec!["Cover image format 'png' not in allowed formats, skipping."]
+        filtered_facts.get_warnings(),
+        &[DocumentExtractionWarning::UnsupportedCoverFormat {
+            format: ImageFormat::Png,
+        }]
     );
     assert_eq!(normal_images_and_covers(&filtered_facts), (0, 0));
 }
@@ -345,8 +358,10 @@ fn epub_filtered_declared_cover_hands_over_to_the_filename_cover() {
     };
 
     assert_eq!(
-        warning_messages(&facts),
-        vec!["Cover image format 'png' not in allowed formats, skipping."]
+        facts.get_warnings(),
+        &[DocumentExtractionWarning::UnsupportedCoverFormat {
+            format: ImageFormat::Png,
+        }]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
     assert_eq!(file_names_in(&output_dir), ["Test.jpg"]);
@@ -380,8 +395,10 @@ fn write_epub_with_two_filtered_covers(input_path: &Path) {
 }
 
 /// The warning each filtered PNG cover candidate leaves behind.
-const FILTERED_PNG_COVER_WARNING: &str =
-    "Cover image format 'png' not in allowed formats, skipping.";
+const FILTERED_PNG_COVER_WARNING: DocumentExtractionWarning =
+    DocumentExtractionWarning::UnsupportedCoverFormat {
+        format: ImageFormat::Png,
+    };
 
 /// Verifies that when every cover candidate writes nothing, `CoverThenNormalImages`
 /// falls back to normal images, excluding every attempted cover payload.
@@ -406,8 +423,8 @@ fn epub_cover_fallback_runs_when_no_candidate_writes_a_cover() {
     };
 
     assert_eq!(
-        warning_messages(&facts),
-        vec![FILTERED_PNG_COVER_WARNING, FILTERED_PNG_COVER_WARNING]
+        facts.get_warnings(),
+        &[FILTERED_PNG_COVER_WARNING, FILTERED_PNG_COVER_WARNING]
     );
     assert_eq!(normal_images_and_covers(&facts), (1, 0));
     assert_eq!(file_names_in(&output_dir), ["Test.jpg"]);
@@ -439,8 +456,8 @@ fn epub_cover_only_writes_nothing_when_no_candidate_writes_a_cover() {
     };
 
     assert_eq!(
-        warning_messages(&facts),
-        vec![FILTERED_PNG_COVER_WARNING, FILTERED_PNG_COVER_WARNING]
+        facts.get_warnings(),
+        &[FILTERED_PNG_COVER_WARNING, FILTERED_PNG_COVER_WARNING]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 0));
     assert!(file_names_in(&output_dir).is_empty());
@@ -487,7 +504,7 @@ fn epub_routed_gif_cover_ends_the_search_before_the_filename_candidate_and_fallb
         panic!("a routed GIF cover should complete");
     };
 
-    assert!(warning_messages(&facts).is_empty());
+    assert!(facts.get_warnings().is_empty());
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
     assert_eq!(facts.get_tally().gifs_routed(), 1);
     assert_eq!(file_names_in(&gif_dir), ["Test.gif"]);
@@ -535,10 +552,11 @@ fn epub_unconvertible_cover_is_written_in_its_original_format_as_a_conversion_sk
     };
 
     assert_eq!(
-        warning_messages(&facts),
-        vec![
-            "Skipping conversion for OEBPS/images/art.svg (svg format not supported for conversion)"
-        ]
+        facts.get_warnings(),
+        &[DocumentExtractionWarning::ConversionSkipped {
+            source_name: "OEBPS/images/art.svg".to_string(),
+            format: ImageFormat::Svg,
+        }]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
     assert_eq!(facts.get_tally().conversion_skipped(), 1);
@@ -582,8 +600,11 @@ fn epub_undecodable_cover_is_written_in_its_original_bytes_and_its_warning_names
     };
 
     assert_eq!(
-        warning_messages(&facts),
-        vec!["Conversion failed for OEBPS/images/art.png: Failed to decode image"]
+        facts.get_warnings(),
+        &[DocumentExtractionWarning::ConversionFailed {
+            source_name: "OEBPS/images/art.png".to_string(),
+            detail: "Failed to decode image".to_string(),
+        }]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
     assert_eq!(facts.get_tally().conversion_skipped(), 1);
@@ -595,8 +616,8 @@ fn epub_undecodable_cover_is_written_in_its_original_bytes_and_its_warning_names
 }
 
 #[test]
-fn epub_cover_retry_warning_bodies_precede_filename_retry_and_normal_fallback() {
-    let temp_dir = temp_test_dir("document-extraction", "epub-cover-retry-warning-bodies");
+fn epub_cover_retry_warnings_precede_filename_retry_and_normal_fallback() {
+    let temp_dir = temp_test_dir("document-extraction", "epub-cover-retry-warnings");
     fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
     let input_path = temp_dir.join("sample.epub");
     let output_dir = temp_dir.join("output");
@@ -626,11 +647,20 @@ fn epub_cover_retry_warning_bodies_precede_filename_retry_and_normal_fallback() 
 
     assert_eq!(normal_images_and_covers(&facts), (1, 0));
     assert_eq!(
-        warning_messages(&facts),
-        vec![
-            "Could not read archive resource 'OEBPS/images/missing.png': EPUB resource not found: OEBPS/images/missing.png",
-            "Could not read archive resource 'OEBPS/images/cover.jpg': EPUB resource not found: OEBPS/images/cover.jpg",
-            "Magic detection failed for OEBPS/images/page.png; falling back to .png extension",
+        facts.get_warnings(),
+        &[
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+                source_name: "OEBPS/images/missing.png".to_string(),
+                detail: "EPUB resource not found: OEBPS/images/missing.png".to_string(),
+            },
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+                source_name: "OEBPS/images/cover.jpg".to_string(),
+                detail: "EPUB resource not found: OEBPS/images/cover.jpg".to_string(),
+            },
+            DocumentExtractionWarning::ExtensionFallback {
+                source_name: "OEBPS/images/page.png".to_string(),
+                format: ImageFormat::Png,
+            },
         ]
     );
 }
