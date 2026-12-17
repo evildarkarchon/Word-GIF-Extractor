@@ -343,14 +343,10 @@ fn skipped_duplicate_names_both_epubs_and_suspends_the_deduplication_bar() {
     );
 }
 
-/// Verifies all eight Document extraction warning variants render with exact
-/// wording, a single `Warning:` prefix, the originating document path, standard
-/// error routing, and progress-display suspension.
-#[test]
-fn document_warnings_render_exact_wording_prefix_path_stderr_and_suspend_progress() {
-    let document_path = PathBuf::from("documents").join("warned.docx");
-    let expected_prefix = format!("Warning: {}: ", document_path.display());
-    let cases = [
+/// Returns one sample value for each of the eight `DocumentExtractionWarning` variants
+/// paired with its expected rendered body text.
+fn sample_document_warning_cases() -> [(DocumentExtractionWarning, &'static str); 8] {
+    [
         (
             DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "OEBPS/images/missing.png".to_string(),
@@ -405,9 +401,18 @@ fn document_warnings_render_exact_wording_prefix_path_stderr_and_suspend_progres
             },
             "Conversion failed for word/media/corrupt.png: Failed to decode image",
         ),
-    ];
+    ]
+}
 
-    for (warning, expected_body) in cases {
+/// Verifies all eight Document extraction warning variants render with exact
+/// wording, a single `Warning:` prefix, the originating document path, standard
+/// error routing, and progress-display suspension.
+#[test]
+fn document_warnings_render_exact_wording_prefix_path_stderr_and_suspend_progress() {
+    let document_path = PathBuf::from("documents").join("warned.docx");
+    let expected_prefix = format!("Warning: {}: ", document_path.display());
+
+    for (warning, expected_body) in sample_document_warning_cases() {
         let (output, capture) = TerminalOutput::captured();
         let mut presentation = ExtractionRunPresentation::new(output);
 
@@ -1200,109 +1205,164 @@ fn run_cli_returns_intake_failures_without_writing_to_the_destination() {
     assert_eq!(capture.stderr(), "");
 }
 
+/// Strips ANSI CSI escape sequences (such as colour codes emitted by progress bar styles).
+fn strip_ansi_escapes(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for esc in chars.by_ref() {
+                if esc.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            plain.push(ch);
+        }
+    }
+    plain
+}
+
+/// Strips ANSI escapes and pure progress-bar graphic tokens (such as `[=>---]`)
+/// from a drawn progress line so real `--flag` references in captions are verified
+/// without tripping on the `=>-` bar graphic or weakening [`CliFlagVerifier`].
+fn sanitize_progress_line(line: &str) -> String {
+    strip_ansi_escapes(line)
+        .split_whitespace()
+        .filter(|token| {
+            !token
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .is_some_and(|inner| {
+                    !inner.is_empty() && inner.chars().all(|c| matches!(c, '=' | '>' | '-'))
+                })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Output captured from one presentation interaction across both text streams
+/// and the progress display.
+struct CapturedPresentation {
+    text_lines: Vec<String>,
+    progress_lines: Vec<String>,
+}
+
 /// Renders one presentation interaction into a captured destination and returns
-/// every line written to standard output or standard error.
-fn render_captured_lines(drive: impl FnOnce(&mut ExtractionRunPresentation)) -> Vec<String> {
+/// every line written to standard output, standard error, and the progress display.
+fn render_captured_presentation(
+    drive: impl FnOnce(&mut ExtractionRunPresentation),
+) -> CapturedPresentation {
     let (output, capture) = TerminalOutput::captured();
     let mut presentation = ExtractionRunPresentation::new(output);
     drive(&mut presentation);
-    capture
-        .stdout()
-        .lines()
-        .chain(capture.stderr().lines())
-        .map(str::to_string)
-        .collect()
+    CapturedPresentation {
+        text_lines: capture
+            .stdout()
+            .lines()
+            .chain(capture.stderr().lines())
+            .map(str::to_string)
+            .collect(),
+        progress_lines: capture
+            .progress_text()
+            .lines()
+            .map(sanitize_progress_line)
+            .filter(|line| !line.is_empty())
+            .collect(),
+    }
+}
+
+/// Verifies progress-line sanitization removes bar graphics while keeping real or
+/// malformed CLI flags intact for [`CliFlagVerifier`].
+#[test]
+fn progress_line_sanitizer_strips_bar_graphics_without_hiding_flags() {
+    assert_eq!(
+        sanitize_progress_line(
+            "\x1b[32m \x1b[0m [\x1b[36m===>\x1b[0m\x1b[34m------\x1b[0m] 1/2 - Extracting (use \x1b[33m--cover-only\x1b[0m or [--bogus-flag])"
+        ),
+        "1/2 - Extracting (use --cover-only or [--bogus-flag])"
+    );
+    assert_eq!(
+        sanitize_progress_line(
+            "[\x1b[34m----------------------------------------\x1b[0m] 0/1 - ---cover-only"
+        ),
+        "0/1 - ---cover-only"
+    );
 }
 
 /// Verifies every rendered Extraction run presentation template names only CLI
 /// flags defined on `Args`, with non-vacuity checks on the known flag-naming hints.
 ///
-/// Covers the defaulted-input notice, selection phase conclusions, every Document
-/// selection diagnostic, per-document errors, all eight `DocumentExtractionWarning`
-/// variants, and every terminal `ExtractionRunOutcome` summary shape through
-/// [`ExtractionRunPresentation`] with [`TerminalOutput::captured`]. Exhaustive
-/// matches over the domain enums ensure future variants fail to compile here
-/// rather than silently escaping verification (ADR-0035).
+/// Covers the defaulted-input notice, selection phase conclusions, progress-display
+/// captions, every Document selection diagnostic, per-document errors, all eight
+/// `DocumentExtractionWarning` variants, and every terminal `ExtractionRunOutcome`
+/// summary shape through [`ExtractionRunPresentation`] with [`TerminalOutput::captured`].
+/// Exhaustive matches over the domain enums ensure future variants fail to compile
+/// here rather than silently escaping verification (ADR-0035).
 #[test]
 fn presentation_templates_name_only_flags_args_defines() {
     #[derive(Clone, Copy)]
+    enum FlagHintSite {
+        SkippedDuplicateEpub,
+        ImageSizeLimitExceeded,
+    }
+
+    #[derive(Clone, Copy)]
     enum LineCheck {
-        /// Must emit a line naming at least one valid CLI flag (non-vacuous).
-        MustNameValidFlags,
-        /// Must emit at least one line; every `--flag` token found must be valid.
+        /// Must emit a stdout/stderr line naming at least one valid CLI flag (non-vacuous).
+        MustNameValidFlags(FlagHintSite),
+        /// Must emit at least one stdout/stderr line; every `--flag` token found must be valid.
         MustEmitAndSweep,
-        /// Standalone observation draws only to the progress display (phase
-        /// conclusions are swept separately via [`selection_phase_observations`]).
-        ProgressOnly,
+        /// Must draw at least one progress caption; every `--flag` token found must be valid.
+        MustDrawProgressAndSweep,
+        /// Emits nothing standalone (non-recursive discovery or lifecycle events whose live
+        /// display is exercised in multi-step phase sequences).
+        SilentStandalone,
     }
 
     let verifier = CliFlagVerifier::for_args();
 
     // 1. Defaulted-input notice.
-    let notice_lines = render_captured_lines(|presentation| {
+    let notice = render_captured_presentation(|presentation| {
         presentation.render_defaulted_input(Path::new("/tmp/documents"));
     });
     assert!(
-        !notice_lines.is_empty(),
+        !notice.text_lines.is_empty(),
         "defaulted-input notice should emit a line to verify"
     );
-    for line in &notice_lines {
+    for line in &notice.text_lines {
         verifier.assert_valid_flags(line);
     }
 
-    // 2. Selection phase conclusions (require live phase displays to print).
-    let phase_conclusion_lines = render_captured_lines(|presentation| {
+    // 2. Selection phase conclusions and their live progress captions.
+    let phase_conclusions = render_captured_presentation(|presentation| {
         for observation in selection_phase_observations() {
             presentation.on_observation(observation);
         }
     });
     assert_eq!(
-        phase_conclusion_lines.len(),
+        phase_conclusions.text_lines.len(),
         SELECTION_PHASE_CONCLUSIONS.len(),
         "selection phases should render every phase conclusion template"
     );
-    for line in &phase_conclusion_lines {
+    assert!(
+        !phase_conclusions.progress_lines.is_empty(),
+        "selection phases should draw progress captions to verify"
+    );
+    for line in phase_conclusions
+        .text_lines
+        .iter()
+        .chain(&phase_conclusions.progress_lines)
+    {
         verifier.assert_valid_flags(line);
     }
 
-    // 3. Every ExtractionRunObservation variant, including all Document selection
-    // diagnostics, all eight DocumentExtractionWarning variants, DocumentError,
-    // and every terminal ExtractionRunOutcome summary variant.
+    // 3. Every ExtractionRunObservation variant, including progress captions, all
+    // Document selection diagnostics, all eight DocumentExtractionWarning variants,
+    // DocumentError, and every terminal ExtractionRunOutcome summary variant.
     let document_path = PathBuf::from("documents").join("sample.docx");
     let gif_dir = PathBuf::from("/tmp/gifs");
-
-    let warnings = [
-        DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
-            source_name: "OEBPS/images/missing.png".to_string(),
-            detail: "EPUB resource not found".to_string(),
-        },
-        DocumentExtractionWarning::ExtensionFallback {
-            source_name: "word/media/only.png".to_string(),
-            format: ImageFormat::Png,
-        },
-        DocumentExtractionWarning::CoverDefaultToJpeg {
-            mime: "application/x-cover-art".to_string(),
-        },
-        DocumentExtractionWarning::UnsupportedCoverFormat {
-            format: ImageFormat::Png,
-        },
-        DocumentExtractionWarning::ImageSizeLimitExceeded {
-            source_name: "word/media/huge.png".to_string(),
-            limit: ImageSizeLimit::DEFAULT,
-        },
-        DocumentExtractionWarning::ConversionSkipped {
-            source_name: "word/media/vector.svg".to_string(),
-            format: ImageFormat::Svg,
-        },
-        DocumentExtractionWarning::AnimatedConversionSkipped {
-            source_name: "word/media/anim.gif".to_string(),
-            format: ImageFormat::Gif,
-        },
-        DocumentExtractionWarning::ConversionFailed {
-            source_name: "word/media/corrupt.png".to_string(),
-            detail: "Failed to decode image".to_string(),
-        },
-    ];
 
     let mut outcomes = vec![
         ExtractionRunOutcome::NoDocuments {
@@ -1341,6 +1401,10 @@ fn presentation_templates_name_only_flags_args_defines() {
     let mut observations = vec![
         ExtractionRunObservation::DiscoveringDocuments {
             scope: DocumentDiscoveryScope::RequestedInputs,
+            discovered: 0,
+        },
+        ExtractionRunObservation::DiscoveringDocuments {
+            scope: DocumentDiscoveryScope::RecursiveDirectories,
             discovered: 0,
         },
         ExtractionRunObservation::DiscoveringDocuments {
@@ -1406,6 +1470,10 @@ fn presentation_templates_name_only_flags_args_defines() {
             total: 1,
             cover_only: false,
         },
+        ExtractionRunObservation::ExtractionStarted {
+            total: 1,
+            cover_only: true,
+        },
         ExtractionRunObservation::DocumentStarted {
             path: document_path.clone(),
             display_name: "sample.docx".to_string(),
@@ -1418,14 +1486,17 @@ fn presentation_templates_name_only_flags_args_defines() {
             path: document_path.clone(),
         },
     ];
-    observations.extend(warnings.into_iter().map(|warning| {
-        ExtractionRunObservation::DocumentWarning {
-            path: document_path.clone(),
-            warning,
-        }
-    }));
+    observations.extend(
+        sample_document_warning_cases()
+            .into_iter()
+            .map(|(warning, _)| ExtractionRunObservation::DocumentWarning {
+                path: document_path.clone(),
+                warning,
+            }),
+    );
     observations.extend(outcomes.into_iter().map(ExtractionRunObservation::Terminal));
 
+    let mut covered_progress = BTreeSet::new();
     let mut covered_diagnostics = BTreeSet::new();
     let mut covered_warnings = BTreeSet::new();
     let mut covered_outcomes = BTreeSet::new();
@@ -1434,31 +1505,35 @@ fn presentation_templates_name_only_flags_args_defines() {
 
     for observation in observations {
         let (label, check) = match &observation {
-            ExtractionRunObservation::DiscoveringDocuments { scope, .. } => {
-                let tag = match scope {
-                    DocumentDiscoveryScope::RequestedInputs => {
-                        "DiscoveringDocuments::RequestedInputs"
-                    }
-                    DocumentDiscoveryScope::RecursiveDirectories => {
-                        "DiscoveringDocuments::RecursiveDirectories"
-                    }
-                };
-                (tag, LineCheck::ProgressOnly)
-            }
+            ExtractionRunObservation::DiscoveringDocuments { scope, .. } => match scope {
+                DocumentDiscoveryScope::RequestedInputs => (
+                    "DiscoveringDocuments::RequestedInputs",
+                    LineCheck::SilentStandalone,
+                ),
+                DocumentDiscoveryScope::RecursiveDirectories => {
+                    covered_progress.insert("DiscoveringDocuments::RecursiveDirectories");
+                    (
+                        "DiscoveringDocuments::RecursiveDirectories",
+                        LineCheck::MustDrawProgressAndSweep,
+                    )
+                }
+            },
             ExtractionRunObservation::DocumentDiscoveryFinished { .. } => {
-                ("DocumentDiscoveryFinished", LineCheck::ProgressOnly)
+                ("DocumentDiscoveryFinished", LineCheck::SilentStandalone)
             }
             ExtractionRunObservation::FilteringEpubs { .. } => {
-                ("FilteringEpubs", LineCheck::ProgressOnly)
+                covered_progress.insert("FilteringEpubs");
+                ("FilteringEpubs", LineCheck::MustDrawProgressAndSweep)
             }
             ExtractionRunObservation::EpubFilteringFinished { .. } => {
-                ("EpubFilteringFinished", LineCheck::ProgressOnly)
+                ("EpubFilteringFinished", LineCheck::SilentStandalone)
             }
             ExtractionRunObservation::DeduplicatingEpubs { .. } => {
-                ("DeduplicatingEpubs", LineCheck::ProgressOnly)
+                covered_progress.insert("DeduplicatingEpubs");
+                ("DeduplicatingEpubs", LineCheck::MustDrawProgressAndSweep)
             }
             ExtractionRunObservation::EpubDeduplicationFinished { .. } => {
-                ("EpubDeduplicationFinished", LineCheck::ProgressOnly)
+                ("EpubDeduplicationFinished", LineCheck::SilentStandalone)
             }
             ExtractionRunObservation::MissingInput { .. } => {
                 covered_diagnostics.insert("MissingInput");
@@ -1474,7 +1549,10 @@ fn presentation_templates_name_only_flags_args_defines() {
             }
             ExtractionRunObservation::SkippedDuplicateEpub { .. } => {
                 covered_diagnostics.insert("SkippedDuplicateEpub");
-                ("SkippedDuplicateEpub", LineCheck::MustNameValidFlags)
+                (
+                    "SkippedDuplicateEpub",
+                    LineCheck::MustNameValidFlags(FlagHintSite::SkippedDuplicateEpub),
+                )
             }
             ExtractionRunObservation::DocumentDiscoveryFailed { .. } => {
                 covered_diagnostics.insert("DocumentDiscoveryFailed");
@@ -1490,11 +1568,17 @@ fn presentation_templates_name_only_flags_args_defines() {
                 covered_diagnostics.insert(tag);
                 (tag, LineCheck::MustEmitAndSweep)
             }
-            ExtractionRunObservation::ExtractionStarted { .. } => {
-                ("ExtractionStarted", LineCheck::ProgressOnly)
+            ExtractionRunObservation::ExtractionStarted { cover_only, .. } => {
+                let tag = if *cover_only {
+                    "ExtractionStarted::Covers"
+                } else {
+                    "ExtractionStarted::Images"
+                };
+                covered_progress.insert(tag);
+                (tag, LineCheck::MustDrawProgressAndSweep)
             }
             ExtractionRunObservation::DocumentStarted { .. } => {
-                ("DocumentStarted", LineCheck::ProgressOnly)
+                ("DocumentStarted", LineCheck::SilentStandalone)
             }
             ExtractionRunObservation::DocumentError { .. } => {
                 ("DocumentError", LineCheck::MustEmitAndSweep)
@@ -1513,9 +1597,10 @@ fn presentation_templates_name_only_flags_args_defines() {
                     DocumentExtractionWarning::UnsupportedCoverFormat { .. } => {
                         ("UnsupportedCoverFormat", LineCheck::MustEmitAndSweep)
                     }
-                    DocumentExtractionWarning::ImageSizeLimitExceeded { .. } => {
-                        ("ImageSizeLimitExceeded", LineCheck::MustNameValidFlags)
-                    }
+                    DocumentExtractionWarning::ImageSizeLimitExceeded { .. } => (
+                        "ImageSizeLimitExceeded",
+                        LineCheck::MustNameValidFlags(FlagHintSite::ImageSizeLimitExceeded),
+                    ),
                     DocumentExtractionWarning::ConversionSkipped { .. } => {
                         ("ConversionSkipped", LineCheck::MustEmitAndSweep)
                     }
@@ -1530,7 +1615,7 @@ fn presentation_templates_name_only_flags_args_defines() {
                 (tag, check)
             }
             ExtractionRunObservation::DocumentFinished { .. } => {
-                ("DocumentFinished", LineCheck::ProgressOnly)
+                ("DocumentFinished", LineCheck::SilentStandalone)
             }
             ExtractionRunObservation::Terminal(outcome) => {
                 let tag = match outcome {
@@ -1585,54 +1670,73 @@ fn presentation_templates_name_only_flags_args_defines() {
             }
         };
 
-        let is_skipped_duplicate = matches!(
-            observation,
-            ExtractionRunObservation::SkippedDuplicateEpub { .. }
-        );
-        let is_image_size_limit = matches!(
-            observation,
-            ExtractionRunObservation::DocumentWarning {
-                warning: DocumentExtractionWarning::ImageSizeLimitExceeded { .. },
-                ..
-            }
-        );
-
-        let lines = render_captured_lines(|presentation| {
+        let captured = render_captured_presentation(|presentation| {
             presentation.on_observation(observation);
         });
 
         match check {
-            LineCheck::MustNameValidFlags => {
+            LineCheck::MustNameValidFlags(site) => {
                 assert_eq!(
-                    lines.len(),
+                    captured.text_lines.len(),
                     1,
-                    "{label} should render one line to verify: {lines:?}"
+                    "{label} should render one line to verify: {:?}",
+                    captured.text_lines
                 );
-                let verified = verifier.assert_names_valid_flags(&lines[0]);
-                if is_skipped_duplicate {
-                    skipped_duplicate_flags += verified;
-                }
-                if is_image_size_limit {
-                    image_size_limit_flags += verified;
+                assert!(
+                    captured.progress_lines.is_empty(),
+                    "{label} should not draw a progress line standalone: {:?}",
+                    captured.progress_lines
+                );
+                let verified = verifier.assert_names_valid_flags(&captured.text_lines[0]);
+                match site {
+                    FlagHintSite::SkippedDuplicateEpub => skipped_duplicate_flags += verified,
+                    FlagHintSite::ImageSizeLimitExceeded => image_size_limit_flags += verified,
                 }
             }
             LineCheck::MustEmitAndSweep => {
                 assert!(
-                    !lines.is_empty(),
+                    !captured.text_lines.is_empty(),
                     "{label} should render at least one line to verify"
                 );
-                for line in &lines {
+                assert!(
+                    captured.progress_lines.is_empty(),
+                    "{label} should not draw a progress line standalone: {:?}",
+                    captured.progress_lines
+                );
+                for line in &captured.text_lines {
                     verifier.assert_valid_flags(line);
                 }
             }
-            LineCheck::ProgressOnly => {
-                for line in &lines {
+            LineCheck::MustDrawProgressAndSweep => {
+                assert!(
+                    captured.text_lines.is_empty(),
+                    "{label} should not emit stdout/stderr lines standalone: {:?}",
+                    captured.text_lines
+                );
+                assert!(
+                    !captured.progress_lines.is_empty(),
+                    "{label} should draw at least one progress caption to verify"
+                );
+                for line in &captured.progress_lines {
                     verifier.assert_valid_flags(line);
                 }
+            }
+            LineCheck::SilentStandalone => {
+                assert!(
+                    captured.text_lines.is_empty() && captured.progress_lines.is_empty(),
+                    "{label} should emit nothing standalone: text={:?}, progress={:?}",
+                    captured.text_lines,
+                    captured.progress_lines
+                );
             }
         }
     }
 
+    assert_eq!(
+        covered_progress.len(),
+        5,
+        "every progress-display caption template should be covered: {covered_progress:?}"
+    );
     assert_eq!(
         covered_diagnostics.len(),
         7,

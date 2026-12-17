@@ -70,7 +70,9 @@ fn cli_flag_verifier_accepts_punctuation_wrapped_valid_flags_and_values() {
     let verifier = CliFlagVerifier::for_args();
 
     assert_eq!(
-        verifier.assert_valid_flags("plain message with -c short flag and my--file.epub"),
+        verifier.assert_valid_flags(
+            "plain message with -c short flag, my--file.epub, and ..--cover-only"
+        ),
         0
     );
     assert_eq!(
@@ -81,9 +83,9 @@ fn cli_flag_verifier_accepts_punctuation_wrapped_valid_flags_and_values() {
     );
     assert_eq!(
         verifier.assert_valid_flags(
-            "Use (--convert png), '--convert webp.', --convert=jpg, or --formats png,jpg."
+            "Use (--convert png), '--convert webp.', --convert=jpg, --formats=png,jpg, --formats png,jpg, or --max-image-size=512."
         ),
-        4
+        6
     );
 }
 
@@ -138,9 +140,26 @@ fn cli_flag_verifier_rejects_invalid_or_missing_closed_possible_values() {
         ),
         ("try (--convert bmp)", "which Args does not accept"),
         ("use --convert=tiff", "which Args does not accept"),
+        ("leading dot --convert .png", "which Args does not accept"),
+        (
+            "leading dot inline --convert=.jpg",
+            "which Args does not accept",
+        ),
+        (
+            "leading comma inline --formats=,png",
+            "which Args does not accept",
+        ),
         ("missing value at end --convert", "without its value"),
         ("missing value in parens (--convert)", "without its value"),
         ("empty inline value --convert=", "without its value"),
+        (
+            "empty inline value on open-ended flag --max-image-size=",
+            "without its value",
+        ),
+        (
+            "empty inline value in parens (--quality=)",
+            "without its value",
+        ),
         ("invalid format --formats pgn", "which Args does not accept"),
         (
             "mixed invalid format --formats png,pgn",
@@ -181,6 +200,7 @@ fn cli_flag_verifier_non_vacuous_mode_rejects_flag_free_inputs() {
         "uses short flag -c only",
         "path/to/my--book.epub",
         "prose with bare -- separator",
+        "..--cover-only",
     ] {
         let message = assert_panics(
             || {

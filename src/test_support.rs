@@ -1322,14 +1322,29 @@ pub(crate) fn write_sparse_epub(path: &Path) {
     );
 }
 
-/// Punctuation that may wrap a CLI flag or its value in human-readable prose.
+/// Opening delimiters and quotes that may precede a CLI flag or its value in prose.
 ///
-/// Hyphens (`-`) and underscores (`_`) are deliberately excluded so malformed
-/// spellings such as `--cover_only`, `--cover-only-`, or `---cover-only` are
-/// rejected rather than silently trimmed into valid flags.
-const CLI_FLAG_WRAPPER_PUNCTUATION: &[char] = &[
-    '(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', '`', ',', '.', ';', ':', '!', '?',
+/// Sentence punctuation (`.`, `,`, `;`, `:`, `!`, `?`), hyphens (`-`), and underscores
+/// (`_`) are excluded so prefixed values such as `--convert .png`, `--formats=,png`, or
+/// tokens such as `..--cover-only` and `---cover-only` are not silently trimmed into valid
+/// tokens.
+const CLI_FLAG_LEADING_PUNCTUATION: &[char] = &['(', '[', '{', '<', '"', '\'', '`'];
+
+/// Closing delimiters, quotes, and sentence punctuation that may follow a CLI flag or its
+/// value in prose.
+///
+/// Hyphens (`-`) and underscores (`_`) are excluded so malformed spellings such as
+/// `--cover_only` or `--cover-only-` are rejected rather than silently trimmed.
+const CLI_FLAG_TRAILING_PUNCTUATION: &[char] = &[
+    ')', ']', '}', '>', '"', '\'', '`', ',', '.', ';', ':', '!', '?',
 ];
+
+/// Strips leading opening wrappers and trailing closing/sentence punctuation from one token.
+fn trim_cli_token(token: &str) -> &str {
+    token
+        .trim_start_matches(CLI_FLAG_LEADING_PUNCTUATION)
+        .trim_end_matches(CLI_FLAG_TRAILING_PUNCTUATION)
+}
 
 /// Verifies `--<long>` CLI flag references in user-facing text against [`Args::command`].
 ///
@@ -1357,15 +1372,16 @@ impl CliFlagVerifier {
     /// # Panics
     ///
     /// Panics if any `--<long>` token names a flag `Args` does not define, attaches an
-    /// inline `=value` to a switch flag, or omits or misspells the value of a flag with
-    /// a closed set of possible values.
+    /// inline `=value` to a switch flag, attaches an empty inline `=` value to a
+    /// value-taking flag, or omits or misspells the value of a flag with a closed set of
+    /// possible values.
     #[track_caller]
     pub(crate) fn assert_valid_flags(&self, text: &str) -> usize {
         let words: Vec<&str> = text.split_whitespace().collect();
         let mut flags_verified = 0;
 
         for (index, word) in words.iter().enumerate() {
-            let trimmed = word.trim_matches(CLI_FLAG_WRAPPER_PUNCTUATION);
+            let trimmed = trim_cli_token(word);
             let Some(after_prefix) = trimmed.strip_prefix("--") else {
                 continue;
             };
@@ -1388,6 +1404,12 @@ impl CliFlagVerifier {
                 inline_value.is_none() || argument.get_action().takes_values(),
                 "{text:?} gives --{long} a value, but Args defines it as a switch"
             );
+            if let Some(inline) = inline_value {
+                assert!(
+                    !trim_cli_token(inline).is_empty(),
+                    "{text:?} names --{long} without its value"
+                );
+            }
 
             // A switch reports `true` and `false` as its possible values without
             // taking either from the command line, so only a flag that takes a
@@ -1396,7 +1418,7 @@ impl CliFlagVerifier {
             if argument.get_action().takes_values() && !possible_values.is_empty() {
                 let raw_value = inline_value.or_else(|| words.get(index + 1).copied());
                 let value = raw_value
-                    .map(|token| token.trim_matches(CLI_FLAG_WRAPPER_PUNCTUATION))
+                    .map(trim_cli_token)
                     .filter(|token| !token.is_empty())
                     .unwrap_or_else(|| panic!("{text:?} names --{long} without its value"));
 
