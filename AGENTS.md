@@ -17,7 +17,7 @@ cargo fmt --check       # formatting gate; must pass, like cargo test
 cargo run -- "path/to/document.docx"
 ```
 
-A change is done only when `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check advisories` and `cargo fmt --check` all pass. `.github/workflows/ci.yml` runs the same gate on every pull request, on Windows and Linux, and builds every target on the `rust-version` that `Cargo.toml` declares. A dependency upgrade that needs a newer compiler raises `rust-version` in the same change. Fix clippy findings rather than silencing them; an `#[allow(clippy::…)]` needs a comment saying why. Clear an advisory by upgrading the affected crate; an ignore in `deny.toml` needs a `reason` saying why the advisory cannot reach this code.
+A change is done only when `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check advisories` and `cargo fmt --check` all pass. `.github/workflows/ci.yml` runs the same gate on every pull request, on Windows and Linux. Fix clippy findings rather than silencing them; an `#[allow(clippy::…)]` needs a comment saying why. Clear an advisory by upgrading the affected crate; an ignore in `deny.toml` needs a `reason` saying why the advisory cannot reach this code.
 
 ## Architecture
 
