@@ -2,7 +2,7 @@
 //! Extraction run request.
 
 use super::*;
-use crate::test_support::no_fallback_directory;
+use crate::test_support::{CliFlagVerifier, no_fallback_directory};
 use clap::{CommandFactory, Parser};
 use std::cell::Cell;
 
@@ -431,7 +431,7 @@ fn test_lossless_with_png_error() {
 /// itself.
 #[test]
 fn intake_error_wording_names_only_flags_args_defines() {
-    let command = Args::command();
+    let verifier = CliFlagVerifier::for_args();
     let errors = [
         ConversionPolicyError::QualityOutOfRange { quality: 0 },
         ConversionPolicyError::QualityUnsupportedForPng,
@@ -443,41 +443,61 @@ fn intake_error_wording_names_only_flags_args_defines() {
 
     for error in errors {
         let message = format_conversion_policy_error(error).to_string();
-        let words = message.split_whitespace().collect::<Vec<_>>();
-        let mut flags_named = 0;
-
-        for (index, word) in words.iter().enumerate() {
-            let Some(long) = word.strip_prefix("--") else {
-                continue;
-            };
-            flags_named += 1;
-            let argument = command
-                .get_arguments()
-                .find(|argument| argument.get_long() == Some(long))
-                .unwrap_or_else(|| {
-                    panic!("{message:?} names --{long}, which Args does not define")
-                });
-
-            // A switch reports `true` and `false` as its possible values without
-            // taking either from the command line, so only a flag that takes a
-            // value has one to check in the wording.
-            let possible_values = argument.get_possible_values();
-            if argument.get_action().takes_values() && !possible_values.is_empty() {
-                let value = words
-                    .get(index + 1)
-                    .unwrap_or_else(|| panic!("{message:?} names --{long} without its value"));
-                assert!(
-                    possible_values
-                        .iter()
-                        .any(|possible| possible.matches(value, false)),
-                    "{message:?} gives --{long} the value {value:?}, which Args does not accept"
-                );
-            }
-        }
-
-        // A message that names no flag would pass the loop above vacuously.
-        assert!(flags_named > 0, "{message:?} names no flag to check");
+        verifier.assert_names_valid_flags(&message);
     }
+}
+
+/// Verifies `Args` passes `clap`'s consistency checks and every `--flag` mentioned in
+/// authored command and argument help prose is a flag `Args` defines.
+///
+/// Generated usage placeholders (such as `[OPTIONS]` or `--formats <FORMATS>`) are
+/// excluded because `clap` derives them directly from the argument definitions; only
+/// authored descriptions can drift out of sync when a flag is renamed or removed.
+#[test]
+fn args_help_prose_names_only_flags_args_defines() {
+    Args::command().debug_assert();
+
+    let command = Args::command();
+    let verifier = CliFlagVerifier::for_args();
+    let mut verified_flags = 0;
+
+    for text in [
+        command.get_about(),
+        command.get_long_about(),
+        command.get_before_help(),
+        command.get_before_long_help(),
+        command.get_after_help(),
+        command.get_after_long_help(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        verified_flags += verifier.assert_valid_flags(&text.to_string());
+    }
+
+    let mut cover_fallback_flags = 0;
+    for argument in command.get_arguments() {
+        let mut argument_flags = 0;
+        for text in [argument.get_help(), argument.get_long_help()]
+            .into_iter()
+            .flatten()
+        {
+            argument_flags += verifier.assert_valid_flags(&text.to_string());
+        }
+        if argument.get_long() == Some("cover-fallback") {
+            cover_fallback_flags += argument_flags;
+        }
+        verified_flags += argument_flags;
+    }
+
+    assert!(
+        cover_fallback_flags > 0,
+        "--cover-fallback help prose should name at least one CLI flag (such as --cover-only)"
+    );
+    assert!(
+        verified_flags > 0,
+        "authored Args help prose should name at least one CLI flag to verify"
+    );
 }
 
 // Argument-parsing tests. These followed [`Args`] here from the crate root, which is

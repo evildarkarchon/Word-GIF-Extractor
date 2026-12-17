@@ -62,3 +62,135 @@ fn temp_test_path_keeps_the_directory_of_a_failing_test() {
     assert!(path.exists(), "a failing test's directory should be kept");
     fs::remove_dir_all(&path).expect("kept directory should be removable by hand");
 }
+
+/// Verifies sweep mode accepts valid flags and closed values wrapped in prose punctuation,
+/// and permits text that names no flags at all.
+#[test]
+fn cli_flag_verifier_accepts_punctuation_wrapped_valid_flags_and_values() {
+    let verifier = CliFlagVerifier::for_args();
+
+    assert_eq!(
+        verifier.assert_valid_flags("plain message with -c short flag and my--file.epub"),
+        0
+    );
+    assert_eq!(
+        verifier.assert_valid_flags(
+            "Hints: (requires --cover-only), [--keep-duplicates], \"--max-image-size\", '--lossless'. `--recursive`; --gif-only:"
+        ),
+        6
+    );
+    assert_eq!(
+        verifier.assert_valid_flags(
+            "Use (--convert png), '--convert webp.', --convert=jpg, or --formats png,jpg."
+        ),
+        4
+    );
+}
+
+/// Runs `action`, asserting it panics and returning its panic message.
+fn assert_panics(action: impl FnOnce(), context: &str) -> String {
+    let Err(payload) = panic::catch_unwind(AssertUnwindSafe(action)) else {
+        panic!("expected panic: {context}");
+    };
+    if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Verifies unknown or malformed `--<long>` flag names fail verification.
+#[test]
+fn cli_flag_verifier_rejects_unknown_long_flags() {
+    let verifier = CliFlagVerifier::for_args();
+
+    for (sample, expected_flag) in [
+        ("use --no-such-flag to continue", "--no-such-flag"),
+        ("(requires --renamed-cover-only)", "--renamed-cover-only"),
+        ("typo --cover_only", "--cover_only"),
+        ("trailing hyphen --cover-only-", "--cover-only-"),
+        ("triple hyphen ---cover-only", "---cover-only"),
+    ] {
+        let message = assert_panics(
+            || {
+                verifier.assert_valid_flags(sample);
+            },
+            sample,
+        );
+        assert!(
+            message.contains("which Args does not define") && message.contains(expected_flag),
+            "unexpected panic for {sample:?}: {message}"
+        );
+    }
+}
+
+/// Verifies invalid or missing values on flags with closed possible values fail verification.
+#[test]
+fn cli_flag_verifier_rejects_invalid_or_missing_closed_possible_values() {
+    let verifier = CliFlagVerifier::for_args();
+
+    for (sample, expected_reason) in [
+        (
+            "cannot combine with --convert gif",
+            "which Args does not accept",
+        ),
+        ("try (--convert bmp)", "which Args does not accept"),
+        ("use --convert=tiff", "which Args does not accept"),
+        ("missing value at end --convert", "without its value"),
+        ("missing value in parens (--convert)", "without its value"),
+        ("empty inline value --convert=", "without its value"),
+        ("invalid format --formats pgn", "which Args does not accept"),
+        (
+            "mixed invalid format --formats png,pgn",
+            "which Args does not accept",
+        ),
+        (
+            "switch with inline value --cover-only=yes",
+            "defines it as a switch",
+        ),
+    ] {
+        let message = assert_panics(
+            || {
+                verifier.assert_valid_flags(sample);
+            },
+            sample,
+        );
+        assert!(
+            message.contains(expected_reason),
+            "unexpected panic for {sample:?}: {message}"
+        );
+    }
+}
+
+/// Verifies non-vacuous mode accepts text naming at least one valid flag and rejects
+/// flag-free inputs so a broken scanner cannot pass silently.
+#[test]
+fn cli_flag_verifier_non_vacuous_mode_rejects_flag_free_inputs() {
+    let verifier = CliFlagVerifier::for_args();
+
+    assert_eq!(
+        verifier.assert_names_valid_flags("Warning: skipped (use --keep-duplicates)"),
+        1
+    );
+
+    for sample in [
+        "",
+        "plain warning without any flag",
+        "uses short flag -c only",
+        "path/to/my--book.epub",
+        "prose with bare -- separator",
+    ] {
+        let message = assert_panics(
+            || {
+                verifier.assert_names_valid_flags(sample);
+            },
+            sample,
+        );
+        assert!(
+            message.contains("names no CLI flag to check"),
+            "unexpected panic for {sample:?}: {message}"
+        );
+    }
+}
