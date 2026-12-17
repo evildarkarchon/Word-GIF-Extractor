@@ -3,14 +3,14 @@
 
 use super::*;
 use crate::test_support::no_fallback_directory;
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use std::cell::Cell;
 
 /// Fallback directory the resolver in [`prepare_from`] hands to intake.
 ///
-/// Deliberately not the process working directory, so a test seeing it in a
-/// notice knows the path came from the injected resolver and not from a matching
-/// read of process state.
+/// Deliberately not the process working directory, so a test seeing it in
+/// `defaulted_input` knows the path came from the injected resolver and not from
+/// a matching read of process state.
 const FALLBACK_DIRECTORY: &str = "fallback-directory";
 
 /// Prepares a run from argument strings with a resolver that always succeeds.
@@ -66,7 +66,7 @@ fn combines_positional_and_named_inputs() {
         "output",
     ]);
 
-    assert!(prepared.notices.is_empty());
+    assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
         ExtractionRunRequest::new(
@@ -86,14 +86,12 @@ fn defaults_to_current_directory_when_inputs_are_empty() {
     let prepared = prepare_from(["test"]);
 
     assert_eq!(
-        prepared.notices,
-        vec![PreRunNotice::DefaultedInput {
-            path: PathBuf::from(FALLBACK_DIRECTORY)
-        }]
+        prepared.defaulted_input,
+        Some(PathBuf::from(FALLBACK_DIRECTORY))
     );
 }
 
-/// Verifies an unresolvable fallback directory is reported as its own intake failure.
+/// Verifies an unresolvable fallback directory preserves its underlying `io::Error`.
 #[test]
 fn reports_an_unresolvable_fallback_directory() {
     let args = Args::try_parse_from(["test"]).expect("test args should parse");
@@ -108,13 +106,11 @@ fn reports_an_unresolvable_fallback_directory() {
         Err(error) => error,
     };
 
-    match error {
-        ExtractionRunIntakeError::CurrentDirectory(error) => {
-            assert_eq!(error.kind(), io::ErrorKind::NotFound);
-            assert_eq!(error.to_string(), "working directory was removed");
-        }
-        other => panic!("expected a current-directory failure, got {other:?}"),
-    }
+    let io_error = error
+        .downcast_ref::<io::Error>()
+        .expect("fallback directory failure should preserve io::Error");
+    assert_eq!(io_error.kind(), io::ErrorKind::NotFound);
+    assert_eq!(io_error.to_string(), "working directory was removed");
 }
 
 /// Verifies a run that names its input never asks for the fallback directory.
@@ -134,7 +130,7 @@ fn named_inputs_never_resolve_the_fallback_directory() {
     .expect("extraction run intake should succeed");
 
     assert_eq!(resolutions.get(), 0);
-    assert!(prepared.notices.is_empty());
+    assert!(prepared.defaulted_input.is_none());
 }
 
 /// Verifies recognized tokens, aliases included, become exactly the requested formats.
@@ -146,7 +142,7 @@ fn named_inputs_never_resolve_the_fallback_directory() {
 fn parses_requested_formats_including_aliases() {
     let prepared = prepare_named(["test", "book.epub", "--formats", "png,jpeg,JPG"]);
 
-    assert!(prepared.notices.is_empty());
+    assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
         expected_for_book(
@@ -202,7 +198,7 @@ fn rejects_an_unrecognized_format_among_recognized_ones() {
 fn gif_only_builds_a_gif_only_policy() {
     let prepared = prepare_named(["test", "book.epub", "--gif-only"]);
 
-    assert!(prepared.notices.is_empty());
+    assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
         expected_for_book(
@@ -250,7 +246,7 @@ fn builds_default_conversion_policy() {
     })
     .expect("a bare JPEG conversion request should be valid");
 
-    assert!(prepared.notices.is_empty());
+    assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
         expected_for_book(
@@ -346,8 +342,6 @@ fn max_image_size_reaches_the_image_write_policy() {
 /// `--help` prints that default from the same value.
 #[test]
 fn max_image_size_defaults_to_256_mebibytes() {
-    use clap::CommandFactory;
-
     let prepared = prepare_named(["test", "book.epub"]);
     let explicit = prepare_named(["test", "book.epub", "--max-image-size", "256M"]);
 
@@ -386,19 +380,104 @@ fn rejects_an_unusable_max_image_size_at_parse_time() {
 }
 
 #[test]
-fn returns_typed_conversion_policy_error() {
-    let args = Args::try_parse_from(["test", "book.epub", "--convert", "png", "--quality", "90"])
-        .expect("CLI syntax should parse before semantic validation");
+fn test_quality_with_png_error() {
+    let args = Args::try_parse_from(["test", "--convert", "png", "--quality", "90"]).unwrap();
+    let err_msg = prepare(args, no_fallback_directory)
+        .err()
+        .expect("PNG quality should fail semantic intake")
+        .to_string();
+    assert!(
+        err_msg.contains("--quality cannot be used with --convert png"),
+        "Error was: {}",
+        err_msg
+    );
+}
 
-    let error = match prepare(args, no_fallback_directory) {
-        Ok(_) => panic!("PNG quality should be rejected by intake"),
-        Err(error) => error,
-    };
+#[test]
+fn test_lossless_with_jpg_error() {
+    let args = Args::try_parse_from(["test", "--convert", "jpg", "--lossless"]).unwrap();
+    let err_msg = prepare(args, no_fallback_directory)
+        .err()
+        .expect("JPEG lossless should fail semantic intake")
+        .to_string();
+    assert!(
+        err_msg.contains("--lossless can only be used with --convert webp"),
+        "Error was: {}",
+        err_msg
+    );
+}
 
-    assert!(matches!(
-        error,
-        ExtractionRunIntakeError::ConversionPolicy(ConversionPolicyError::QualityUnsupportedForPng)
-    ));
+#[test]
+fn test_lossless_with_png_error() {
+    let args = Args::try_parse_from(["test", "--convert", "png", "--lossless"]).unwrap();
+    let err_msg = prepare(args, no_fallback_directory)
+        .err()
+        .expect("PNG lossless should fail semantic intake")
+        .to_string();
+    assert!(
+        err_msg.contains("--lossless can only be used with --convert webp"),
+        "Error was: {}",
+        err_msg
+    );
+}
+
+/// Verifies every flag the intake error wording names is a flag `Args` defines.
+///
+/// A renamed field or `long` override would otherwise leave this wording naming
+/// a flag that no longer exists, with nothing failing to compile. This formats
+/// all four Conversion policy arms -- including the two `clap` pre-empts on the
+/// command line -- and resolves every `--name` it finds, plus the value that
+/// follows a flag with a closed set of values, against the command definition
+/// itself.
+#[test]
+fn intake_error_wording_names_only_flags_args_defines() {
+    let command = Args::command();
+    let errors = [
+        ConversionPolicyError::QualityOutOfRange { quality: 0 },
+        ConversionPolicyError::QualityUnsupportedForPng,
+        ConversionPolicyError::LosslessUnsupportedForTarget {
+            target: ConversionTarget::Jpg,
+        },
+        ConversionPolicyError::LosslessConflictsWithQuality,
+    ];
+
+    for error in errors {
+        let message = format_conversion_policy_error(error).to_string();
+        let words = message.split_whitespace().collect::<Vec<_>>();
+        let mut flags_named = 0;
+
+        for (index, word) in words.iter().enumerate() {
+            let Some(long) = word.strip_prefix("--") else {
+                continue;
+            };
+            flags_named += 1;
+            let argument = command
+                .get_arguments()
+                .find(|argument| argument.get_long() == Some(long))
+                .unwrap_or_else(|| {
+                    panic!("{message:?} names --{long}, which Args does not define")
+                });
+
+            // A switch reports `true` and `false` as its possible values without
+            // taking either from the command line, so only a flag that takes a
+            // value has one to check in the wording.
+            let possible_values = argument.get_possible_values();
+            if argument.get_action().takes_values() && !possible_values.is_empty() {
+                let value = words
+                    .get(index + 1)
+                    .unwrap_or_else(|| panic!("{message:?} names --{long} without its value"));
+                assert!(
+                    possible_values
+                        .iter()
+                        .any(|possible| possible.matches(value, false)),
+                    "{message:?} gives --{long} the value {value:?}, which Args does not accept"
+                );
+            }
+        }
+
+        // A message that names no flag would pass the loop above vacuously.
+        assert!(flags_named > 0, "{message:?} names no flag to check");
+    }
 }
 
 // Argument-parsing tests. These followed [`Args`] here from the crate root, which is
@@ -581,17 +660,4 @@ fn test_convert_and_lossless_args_threaded() {
     let args = Args::try_parse_from(["test", "--convert", "webp", "--lossless"]).unwrap();
     assert_eq!(args.convert, Some(ConversionTargetArg::Webp));
     assert!(args.lossless);
-}
-
-/// Verifies the test-only [`Default`] matches what `clap` parses with no flags supplied.
-///
-/// Run-level tests build [`Args`] from this default and override two or three fields, so
-/// a drift between the two would silently change what those tests actually request. The
-/// whole-value comparison is deliberate: a per-field version would keep passing after a
-/// sixteenth flag arrived.
-#[test]
-fn default_args_match_an_invocation_with_no_flags() {
-    let parsed = Args::try_parse_from(["test"]).expect("an invocation with no flags should parse");
-
-    assert_eq!(parsed, Args::default());
 }

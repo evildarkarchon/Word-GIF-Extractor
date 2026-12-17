@@ -3,17 +3,17 @@ use super::*;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser};
+use clap::Parser;
 
-use crate::conversion::ConversionTarget;
 use crate::document_extraction::{ApplicableOutcomeFacts, DocumentExtractionFacts};
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
-use crate::extraction_run_intake::prepare as prepare_extraction_run;
 use crate::extraction_run_observation::{ConversionFacts, ExtractionRunOutcomeAccumulator};
 use crate::image_format::ImageFormat;
 use crate::image_write_pipeline::ImageWriteWarning;
-use crate::test_support::{MINIMAL_PNG, no_fallback_directory, temp_test_dir, write_docx};
+use crate::test_support::{MINIMAL_PNG, temp_test_dir, write_docx};
+use crate::{Args, run_cli};
 
 /// Builds one produced outcome of the given shape through the outcome accumulator.
 ///
@@ -153,112 +153,6 @@ fn terminal_epub_filter_description_preserves_existing_wording() {
         epub_filter_description(Some("Magic Book"), Some("Test Author")),
         "author 'Test Author' and title 'Magic Book'"
     );
-}
-
-#[test]
-fn test_quality_with_png_error() {
-    let args = Args::try_parse_from(["test", "--convert", "png", "--quality", "90"]).unwrap();
-    let err_msg = prepare_extraction_run(args, no_fallback_directory)
-        .err()
-        .map(render_intake_error)
-        .expect("PNG quality should fail semantic intake")
-        .to_string();
-    assert!(
-        err_msg.contains("--quality cannot be used with --convert png"),
-        "Error was: {}",
-        err_msg
-    );
-}
-
-#[test]
-fn test_lossless_with_jpg_error() {
-    let args = Args::try_parse_from(["test", "--convert", "jpg", "--lossless"]).unwrap();
-    let err_msg = prepare_extraction_run(args, no_fallback_directory)
-        .err()
-        .map(render_intake_error)
-        .expect("JPEG lossless should fail semantic intake")
-        .to_string();
-    assert!(
-        err_msg.contains("--lossless can only be used with --convert webp"),
-        "Error was: {}",
-        err_msg
-    );
-}
-
-#[test]
-fn test_lossless_with_png_error() {
-    let args = Args::try_parse_from(["test", "--convert", "png", "--lossless"]).unwrap();
-    let err_msg = prepare_extraction_run(args, no_fallback_directory)
-        .err()
-        .map(render_intake_error)
-        .expect("PNG lossless should fail semantic intake")
-        .to_string();
-    assert!(
-        err_msg.contains("--lossless can only be used with --convert webp"),
-        "Error was: {}",
-        err_msg
-    );
-}
-
-/// Verifies every flag the intake error wording names is a flag `Args` defines.
-///
-/// The wording stays here because this module owns every word the tool says, which
-/// leaves it far from the `clap` definitions it spells. A renamed field or `long`
-/// override would leave it naming a flag that no longer exists, with nothing failing
-/// to compile. This renders all four Conversion policy arms -- including the two
-/// `clap` pre-empts on the command line -- and resolves every `--name` it finds,
-/// plus the value that follows a flag with a closed set of values, against the
-/// command definition itself.
-#[test]
-fn intake_error_wording_names_only_flags_args_defines() {
-    let command = Args::command();
-    let errors = [
-        ConversionPolicyError::QualityOutOfRange { quality: 0 },
-        ConversionPolicyError::QualityUnsupportedForPng,
-        ConversionPolicyError::LosslessUnsupportedForTarget {
-            target: ConversionTarget::Jpg,
-        },
-        ConversionPolicyError::LosslessConflictsWithQuality,
-    ];
-
-    for error in errors {
-        let message =
-            render_intake_error(ExtractionRunIntakeError::ConversionPolicy(error)).to_string();
-        let words = message.split_whitespace().collect::<Vec<_>>();
-        let mut flags_named = 0;
-
-        for (index, word) in words.iter().enumerate() {
-            let Some(long) = word.strip_prefix("--") else {
-                continue;
-            };
-            flags_named += 1;
-            let argument = command
-                .get_arguments()
-                .find(|argument| argument.get_long() == Some(long))
-                .unwrap_or_else(|| {
-                    panic!("{message:?} names --{long}, which Args does not define")
-                });
-
-            // A switch reports `true` and `false` as its possible values without
-            // taking either from the command line, so only a flag that takes a
-            // value has one to check in the wording.
-            let possible_values = argument.get_possible_values();
-            if argument.get_action().takes_values() && !possible_values.is_empty() {
-                let value = words
-                    .get(index + 1)
-                    .unwrap_or_else(|| panic!("{message:?} names --{long} without its value"));
-                assert!(
-                    possible_values
-                        .iter()
-                        .any(|possible| possible.matches(value, false)),
-                    "{message:?} gives --{long} the value {value:?}, which Args does not accept"
-                );
-            }
-        }
-
-        // A message that names no flag would pass the loop above vacuously.
-        assert!(flags_named > 0, "{message:?} names no flag to check");
-    }
 }
 
 #[test]
@@ -1171,13 +1065,11 @@ fn run_cli_exits_successfully_for_a_directory_without_documents() {
 
 /// Verifies the defaulted-input notice keeps its wording and lands on standard output.
 #[test]
-fn pre_run_notices_keep_their_wording_and_streams() {
+fn defaulted_input_notice_keeps_its_wording_and_stream() {
     let (output, capture) = TerminalOutput::captured();
     let mut presentation = ExtractionRunPresentation::new(output);
 
-    presentation.render_pre_run_notices(vec![PreRunNotice::DefaultedInput {
-        path: PathBuf::from("/tmp/documents"),
-    }]);
+    presentation.render_defaulted_input(Path::new("/tmp/documents"));
 
     assert_eq!(
         capture.stdout(),

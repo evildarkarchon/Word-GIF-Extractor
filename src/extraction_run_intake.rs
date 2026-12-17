@@ -1,18 +1,19 @@
 //! Extraction run intake for turning parsed user options into a ready run.
 //!
-//! Intake owns the command-line argument structure it consumes. That keeps the
-//! module graph acyclic — nothing here reaches back up to the crate root, which in
-//! turn reaches back down for the module tree — and it keeps the sixteen flags
-//! defined in exactly one place. `clap` in the library interface is the accepted
-//! cost of that: the alternative is a sixteen-field parallel structure with a
-//! mapping to keep in sync.
+//! Intake owns the command-line argument structure it consumes and the CLI-facing
+//! wording for semantic option-validation errors. That keeps the module graph
+//! acyclic — nothing here reaches back up to the crate root, which in turn reaches
+//! back down for the module tree — and it keeps the sixteen flags and their
+//! validation wording defined in one place. `clap` in the library interface is the
+//! accepted cost of that: the alternative is a sixteen-field parallel structure
+//! with a mapping to keep in sync.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use anyhow::Result;
 use clap::builder::{PossibleValue, TypedValueParser};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, Command, Parser, ValueEnum};
@@ -28,11 +29,8 @@ use crate::image_size_limit::ImageSizeLimit;
 use crate::image_write_pipeline::ImageWritePolicy;
 
 /// Conversion target spelling accepted by the CLI adapter.
-///
-/// Crate-visible to match the field that names it: a narrower visibility trips
-/// `private_interfaces`, because [`Args::convert`] is reachable crate-wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum ConversionTargetArg {
+enum ConversionTargetArg {
     /// JPEG output.
     Jpg,
     /// PNG output.
@@ -124,34 +122,25 @@ impl TypedValueParser for ImageFormatArgParser {
 
 /// Parsed user options for one extraction run.
 ///
-/// The fields are crate-visible rather than public: outside the crate this is only
-/// ever parsed and handed to [`prepare`], while in-crate tests build it directly so
-/// that run-level tests do not have to spell command-line flags to reach the run.
-///
-/// [`Default`] is derived only under `cfg(test)`, where it matches what `clap`
-/// produces for an invocation with no flags. It exists so a test can name the two
-/// or three options it cares about and leave the rest alone; it is not part of what
-/// the library promises. [`PartialEq`] is test-only for the same reason: it lets one
-/// test hold that default against a real parse without enumerating the fields, so a
-/// sixteenth flag cannot drift the two apart unnoticed.
+/// All fields are private to Extraction run intake: outside this module, an
+/// `Args` value is only ever parsed by `clap` and handed to [`crate::run_cli`].
 #[derive(Parser, Debug)]
-#[cfg_attr(test, derive(Default, PartialEq))]
 #[command(author, version, about = "Extract images from Office (.docx, .pptx, .xlsx, .vsdx), OpenDocument and EPUB files", long_about = None)]
 pub struct Args {
     /// Paths to input documents (.docx, .pptx, .xlsx, .odt, .epub, ...) or directories (defaults to current directory)
-    pub(crate) inputs: Vec<PathBuf>,
+    inputs: Vec<PathBuf>,
 
     /// Paths to input documents (.docx, .pptx, .xlsx, .odt, .epub, ...) or directories (defaults to current directory)
     #[arg(short = 'i', long = "input", num_args = 1..)]
-    pub(crate) named_inputs: Vec<PathBuf>,
+    named_inputs: Vec<PathBuf>,
 
     /// Optional output directory (defaults to each input file's directory)
     #[arg(short, long)]
-    pub(crate) output: Option<PathBuf>,
+    output: Option<PathBuf>,
 
     /// Recursively search for documents if input is a directory
     #[arg(short, long)]
-    pub(crate) recursive: bool,
+    recursive: bool,
 
     /// Image formats to extract (e.g., "png,jpg"). Defaults to all supported formats.
     // One value per occurrence, split on commas. An open-ended `num_args` would keep
@@ -168,39 +157,39 @@ pub struct Args {
         action = clap::ArgAction::Append,
         value_parser = ImageFormatArgParser
     )]
-    pub(crate) formats: Option<Vec<ImageFormat>>,
+    formats: Option<Vec<ImageFormat>>,
 
     /// Extract only cover image from EPUB files
     #[arg(short = 'c', long)]
-    pub(crate) cover_only: bool,
+    cover_only: bool,
 
     /// Fallback to extracting all images if cover not found (EPUB only, requires --cover-only)
     #[arg(long, requires = "cover_only")]
-    pub(crate) cover_fallback: bool,
+    cover_fallback: bool,
 
     /// Extract only EPUBs whose title contains TITLE (case-insensitive); non-EPUB inputs are skipped
     #[arg(long)]
-    pub(crate) title: Option<String>,
+    title: Option<String>,
 
     /// Extract only EPUBs whose author contains AUTHOR (case-insensitive); non-EPUB inputs are skipped
     #[arg(long)]
-    pub(crate) author: Option<String>,
+    author: Option<String>,
 
     /// Process every EPUB, even when several declare the same book
     #[arg(long)]
-    pub(crate) keep_duplicates: bool,
+    keep_duplicates: bool,
 
     /// Convert extracted images to specified format (jpg, png, webp)
     #[arg(short = 'C', long, conflicts_with = "gif_only")]
-    pub(crate) convert: Option<ConversionTargetArg>,
+    convert: Option<ConversionTargetArg>,
 
     /// JPEG/WebP encoding quality override (1-100, default: 85)
     #[arg(short = 'q', long, requires = "convert", conflicts_with = "lossless", value_parser = clap::value_parser!(u8).range(1..=100))]
-    pub(crate) quality: Option<u8>,
+    quality: Option<u8>,
 
     /// Use lossless WebP encoding instead of lossy
     #[arg(short = 'L', long, requires = "convert", conflicts_with = "quality")]
-    pub(crate) lossless: bool,
+    lossless: bool,
 
     /// Extract only GIF files (skip all other image formats)
     // `--formats` conflicts rather than being overridden: `-g -f png` would drop the
@@ -208,11 +197,11 @@ pub struct Args {
     // the same thing as `-g`, so refusing the pair loses no run worth asking for.
     // See ADR-0033.
     #[arg(short = 'g', long, conflicts_with_all = ["convert", "formats"])]
-    pub(crate) gif_only: bool,
+    gif_only: bool,
 
     /// Separate output directory for GIF files
     #[arg(short = 'G', long)]
-    pub(crate) gif_output: Option<PathBuf>,
+    gif_output: Option<PathBuf>,
 
     /// Skip any image larger than SIZE, with a warning (bytes, or K, M, G binary suffix)
     // The default is the type's own spelling of its default, which a test pins to
@@ -221,51 +210,42 @@ pub struct Args {
     // overflow is a usage error before anything runs, as ADR-0027 does for format
     // names.
     #[arg(long, value_name = "SIZE", default_value = ImageSizeLimit::DEFAULT_SPELLING)]
-    pub(crate) max_image_size: ImageSizeLimit,
+    max_image_size: ImageSizeLimit,
 }
 
-/// Failure while turning parsed user options into a ready Extraction run.
-#[derive(Debug)]
-pub(crate) enum ExtractionRunIntakeError {
-    /// The fallback input directory could not be resolved.
-    CurrentDirectory(io::Error),
-    /// The requested conversion facts did not form a valid Conversion policy.
-    ConversionPolicy(ConversionPolicyError),
-}
-
-impl fmt::Display for ExtractionRunIntakeError {
-    /// Formats the underlying intake failure without CLI-specific flag wording.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ExtractionRunIntakeError::CurrentDirectory(error) => error.fmt(formatter),
-            ExtractionRunIntakeError::ConversionPolicy(error) => error.fmt(formatter),
+/// Formats a rejected Conversion policy request with CLI-facing flag wording.
+///
+/// The flag spellings below are checked against [`Args`] by a guard test, so a
+/// renamed flag fails that test instead of leaving this wording stale.
+///
+/// From the command line, `clap` rejects an out-of-range quality and the
+/// quality/lossless conflict before intake runs, so only the other two arms are
+/// reached through [`prepare`]. All four stay so the match over
+/// [`ConversionPolicyError`] remains exhaustive and every variant keeps
+/// CLI-facing wording.
+fn format_conversion_policy_error(error: ConversionPolicyError) -> anyhow::Error {
+    match error {
+        ConversionPolicyError::QualityOutOfRange { quality } => {
+            anyhow::anyhow!("--quality must be between 1 and 100 (got {quality})")
+        }
+        ConversionPolicyError::QualityUnsupportedForPng => anyhow::anyhow!(
+            "--quality cannot be used with --convert png (PNG is a lossless format)"
+        ),
+        ConversionPolicyError::LosslessUnsupportedForTarget { .. } => {
+            anyhow::anyhow!("--lossless can only be used with --convert webp")
+        }
+        ConversionPolicyError::LosslessConflictsWithQuality => {
+            anyhow::anyhow!("--lossless cannot be used with --quality")
         }
     }
 }
 
-impl std::error::Error for ExtractionRunIntakeError {
-    /// Returns the lower module failure that prevented intake from completing.
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            ExtractionRunIntakeError::CurrentDirectory(error) => Some(error),
-            ExtractionRunIntakeError::ConversionPolicy(error) => Some(error),
-        }
-    }
-}
-
-/// Structured fact that the terminal adapter renders before an Extraction run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PreRunNotice {
-    /// Intake selected the current directory because no input was requested.
-    DefaultedInput { path: PathBuf },
-}
-
-/// Intake result containing one executable request and its ordered pre-run notices.
+/// Intake result containing one executable request and any defaulted input path.
 pub(crate) struct PreparedExtractionRun {
     /// Plain-data request consumed by the Extraction run exactly once.
     pub request: ExtractionRunRequest,
-    /// Ordered pre-run facts for adapter rendering.
-    pub notices: Vec<PreRunNotice>,
+    /// Fallback directory selected when no input path was named.
+    pub defaulted_input: Option<PathBuf>,
 }
 
 /// Prepares an extraction run from parsed CLI arguments.
@@ -282,14 +262,13 @@ pub(crate) struct PreparedExtractionRun {
 ///
 /// # Errors
 ///
-/// Returns [`ExtractionRunIntakeError::ConversionPolicy`] when the conversion
-/// options do not form a valid policy, and
-/// [`ExtractionRunIntakeError::CurrentDirectory`] when the fallback directory was
-/// needed and `current_dir` failed to resolve it.
+/// Returns a CLI-worded error when the conversion options do not form a valid
+/// Conversion policy, and propagates the [`io::Error`] when the fallback
+/// directory was needed and `current_dir` failed to resolve it.
 pub(crate) fn prepare(
     args: Args,
     current_dir: impl FnOnce() -> io::Result<PathBuf>,
-) -> Result<PreparedExtractionRun, ExtractionRunIntakeError> {
+) -> Result<PreparedExtractionRun> {
     let Args {
         inputs,
         named_inputs,
@@ -318,11 +297,11 @@ pub(crate) fn prepare(
             })
         })
         .transpose()
-        .map_err(ExtractionRunIntakeError::ConversionPolicy)?;
+        .map_err(format_conversion_policy_error)?;
 
     let mut all_inputs: Vec<PathBuf> = inputs.into_iter().chain(named_inputs).collect();
     let defaulted_input = if all_inputs.is_empty() {
-        let cwd = current_dir().map_err(ExtractionRunIntakeError::CurrentDirectory)?;
+        let cwd = current_dir()?;
         all_inputs.push(cwd.clone());
         Some(cwd)
     } else {
@@ -354,12 +333,11 @@ pub(crate) fn prepare(
         epub_cover_policy,
         image_write_policy,
     );
-    let mut notices = Vec::new();
-    if let Some(path) = defaulted_input {
-        notices.push(PreRunNotice::DefaultedInput { path });
-    }
 
-    Ok(PreparedExtractionRun { request, notices })
+    Ok(PreparedExtractionRun {
+        request,
+        defaulted_input,
+    })
 }
 
 /// Resolves the image formats accepted by one extraction run.
@@ -367,7 +345,7 @@ pub(crate) fn prepare(
 /// Every token was already parsed into an Image format, so there is nothing left to
 /// reject here. No `--formats` flag accepts every format, and `--gif-only` accepts GIF
 /// alone. The command line cannot pass both, because the two flags conflict at parse
-/// time; a test that builds [`Args`] directly with both still gets GIF alone.
+/// time.
 fn select_allowed_formats(
     formats: Option<Vec<ImageFormat>>,
     gif_only: bool,

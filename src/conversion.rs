@@ -16,7 +16,6 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageError, Limits, RgbImage};
-use std::fmt;
 use std::io::Cursor;
 
 use crate::image_format::ImageFormat;
@@ -57,34 +56,6 @@ pub(crate) enum ConversionPolicyError {
     /// Lossless WebP and lossy WebP quality are mutually exclusive.
     LosslessConflictsWithQuality,
 }
-
-impl fmt::Display for ConversionPolicyError {
-    /// Formats a CLI-independent explanation of the invalid request.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ConversionPolicyError::QualityOutOfRange { quality } => {
-                write!(
-                    formatter,
-                    "quality {quality} is outside the valid range 1..=100"
-                )
-            }
-            ConversionPolicyError::QualityUnsupportedForPng => {
-                formatter.write_str("quality is not supported for PNG output")
-            }
-            ConversionPolicyError::LosslessUnsupportedForTarget { target } => {
-                write!(
-                    formatter,
-                    "lossless encoding is not supported for {target:?} output"
-                )
-            }
-            ConversionPolicyError::LosslessConflictsWithQuality => {
-                formatter.write_str("lossless WebP cannot also specify lossy quality")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ConversionPolicyError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConversionMode {
