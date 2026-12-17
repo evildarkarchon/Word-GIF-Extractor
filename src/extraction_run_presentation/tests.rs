@@ -1,5 +1,6 @@
 use super::*;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
 use crate::extraction_run_observation::{ConversionFacts, ExtractionRunOutcomeAccumulator};
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
-use crate::test_support::{MINIMAL_PNG, temp_test_dir, write_docx};
+use crate::test_support::{CliFlagVerifier, MINIMAL_PNG, temp_test_dir, write_docx};
 use crate::{Args, run_cli};
 
 /// Builds one produced outcome of the given shape through the outcome accumulator.
@@ -1197,4 +1198,462 @@ fn run_cli_returns_intake_failures_without_writing_to_the_destination() {
     );
     assert_eq!(capture.stdout(), "");
     assert_eq!(capture.stderr(), "");
+}
+
+/// Renders one presentation interaction into a captured destination and returns
+/// every line written to standard output or standard error.
+fn render_captured_lines(drive: impl FnOnce(&mut ExtractionRunPresentation)) -> Vec<String> {
+    let (output, capture) = TerminalOutput::captured();
+    let mut presentation = ExtractionRunPresentation::new(output);
+    drive(&mut presentation);
+    capture
+        .stdout()
+        .lines()
+        .chain(capture.stderr().lines())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Verifies every rendered Extraction run presentation template names only CLI
+/// flags defined on `Args`, with non-vacuity checks on the known flag-naming hints.
+///
+/// Covers the defaulted-input notice, selection phase conclusions, every Document
+/// selection diagnostic, per-document errors, all eight `DocumentExtractionWarning`
+/// variants, and every terminal `ExtractionRunOutcome` summary shape through
+/// [`ExtractionRunPresentation`] with [`TerminalOutput::captured`]. Exhaustive
+/// matches over the domain enums ensure future variants fail to compile here
+/// rather than silently escaping verification (ADR-0035).
+#[test]
+fn presentation_templates_name_only_flags_args_defines() {
+    #[derive(Clone, Copy)]
+    enum LineCheck {
+        /// Must emit a line naming at least one valid CLI flag (non-vacuous).
+        MustNameValidFlags,
+        /// Must emit at least one line; every `--flag` token found must be valid.
+        MustEmitAndSweep,
+        /// Standalone observation draws only to the progress display (phase
+        /// conclusions are swept separately via [`selection_phase_observations`]).
+        ProgressOnly,
+    }
+
+    let verifier = CliFlagVerifier::for_args();
+
+    // 1. Defaulted-input notice.
+    let notice_lines = render_captured_lines(|presentation| {
+        presentation.render_defaulted_input(Path::new("/tmp/documents"));
+    });
+    assert!(
+        !notice_lines.is_empty(),
+        "defaulted-input notice should emit a line to verify"
+    );
+    for line in &notice_lines {
+        verifier.assert_valid_flags(line);
+    }
+
+    // 2. Selection phase conclusions (require live phase displays to print).
+    let phase_conclusion_lines = render_captured_lines(|presentation| {
+        for observation in selection_phase_observations() {
+            presentation.on_observation(observation);
+        }
+    });
+    assert_eq!(
+        phase_conclusion_lines.len(),
+        SELECTION_PHASE_CONCLUSIONS.len(),
+        "selection phases should render every phase conclusion template"
+    );
+    for line in &phase_conclusion_lines {
+        verifier.assert_valid_flags(line);
+    }
+
+    // 3. Every ExtractionRunObservation variant, including all Document selection
+    // diagnostics, all eight DocumentExtractionWarning variants, DocumentError,
+    // and every terminal ExtractionRunOutcome summary variant.
+    let document_path = PathBuf::from("documents").join("sample.docx");
+    let gif_dir = PathBuf::from("/tmp/gifs");
+
+    let warnings = [
+        DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+            source_name: "OEBPS/images/missing.png".to_string(),
+            detail: "EPUB resource not found".to_string(),
+        },
+        DocumentExtractionWarning::ExtensionFallback {
+            source_name: "word/media/only.png".to_string(),
+            format: ImageFormat::Png,
+        },
+        DocumentExtractionWarning::CoverDefaultToJpeg {
+            mime: "application/x-cover-art".to_string(),
+        },
+        DocumentExtractionWarning::UnsupportedCoverFormat {
+            format: ImageFormat::Png,
+        },
+        DocumentExtractionWarning::ImageSizeLimitExceeded {
+            source_name: "word/media/huge.png".to_string(),
+            limit: ImageSizeLimit::DEFAULT,
+        },
+        DocumentExtractionWarning::ConversionSkipped {
+            source_name: "word/media/vector.svg".to_string(),
+            format: ImageFormat::Svg,
+        },
+        DocumentExtractionWarning::AnimatedConversionSkipped {
+            source_name: "word/media/anim.gif".to_string(),
+            format: ImageFormat::Gif,
+        },
+        DocumentExtractionWarning::ConversionFailed {
+            source_name: "word/media/corrupt.png".to_string(),
+            detail: "Failed to decode image".to_string(),
+        },
+    ];
+
+    let mut outcomes = vec![
+        ExtractionRunOutcome::NoDocuments {
+            rejected_inputs: None,
+        },
+        ExtractionRunOutcome::NoDocuments {
+            rejected_inputs: NonZeroUsize::new(1),
+        },
+        outcome_with_failures(1, 1),
+    ];
+    for output_kind in [ExtractionOutputKind::Images, ExtractionOutputKind::Covers] {
+        outcomes.extend([
+            ExtractionRunOutcome::NoOutput {
+                output_kind,
+                failed_documents: None,
+                rejected_inputs: None,
+            },
+            ExtractionRunOutcome::NoOutput {
+                output_kind,
+                failed_documents: NonZeroUsize::new(1),
+                rejected_inputs: None,
+            },
+            produced_outcome(output_kind, 3, 1, None, None),
+            produced_outcome(output_kind, 3, 1, Some(ConversionFacts::new(1, 1)), None),
+            produced_outcome(output_kind, 3, 1, None, Some((1, gif_dir.clone()))),
+            produced_outcome(
+                output_kind,
+                3,
+                1,
+                Some(ConversionFacts::new(1, 1)),
+                Some((1, gif_dir.clone())),
+            ),
+        ]);
+    }
+
+    let mut observations = vec![
+        ExtractionRunObservation::DiscoveringDocuments {
+            scope: DocumentDiscoveryScope::RequestedInputs,
+            discovered: 0,
+        },
+        ExtractionRunObservation::DiscoveringDocuments {
+            scope: DocumentDiscoveryScope::RecursiveDirectories,
+            discovered: 1,
+        },
+        ExtractionRunObservation::DocumentDiscoveryFinished {
+            scope: DocumentDiscoveryScope::RecursiveDirectories,
+            discovered: 1,
+        },
+        ExtractionRunObservation::FilteringEpubs {
+            title: Some("Magic Book".to_string()),
+            author: Some("Test Author".to_string()),
+            checked: 0,
+            total: 1,
+            matching: 0,
+        },
+        ExtractionRunObservation::EpubFilteringFinished {
+            checked: 1,
+            total: 1,
+            matching: 1,
+        },
+        ExtractionRunObservation::DeduplicatingEpubs {
+            checked: 0,
+            total: 2,
+            duplicates_found: 0,
+            unique_remaining: 0,
+        },
+        ExtractionRunObservation::EpubDeduplicationFinished {
+            checked: 2,
+            total: 2,
+            duplicates_found: 1,
+            unique_remaining: 1,
+        },
+        ExtractionRunObservation::MissingInput {
+            path: PathBuf::from("missing.docx"),
+        },
+        ExtractionRunObservation::UnsupportedInput {
+            path: PathBuf::from("notes.txt"),
+        },
+        ExtractionRunObservation::SkippedNonEpubInput {
+            path: PathBuf::from("report.docx"),
+        },
+        ExtractionRunObservation::SkippedDuplicateEpub {
+            path: PathBuf::from("downloads").join("copy.epub"),
+            duplicate_of: PathBuf::from("library").join("book.epub"),
+        },
+        ExtractionRunObservation::DocumentDiscoveryFailed {
+            path: PathBuf::from("unreadable"),
+            detail: "permission denied".to_string(),
+        },
+        ExtractionRunObservation::UnreadableEpubDeclarations {
+            path: PathBuf::from("broken.epub"),
+            purpose: EpubDeclarationPurpose::Filtering,
+            detail: "invalid opf".to_string(),
+        },
+        ExtractionRunObservation::UnreadableEpubDeclarations {
+            path: PathBuf::from("broken.epub"),
+            purpose: EpubDeclarationPurpose::Deduplication,
+            detail: "invalid opf".to_string(),
+        },
+        ExtractionRunObservation::ExtractionStarted {
+            total: 1,
+            cover_only: false,
+        },
+        ExtractionRunObservation::DocumentStarted {
+            path: document_path.clone(),
+            display_name: "sample.docx".to_string(),
+        },
+        ExtractionRunObservation::DocumentError {
+            path: document_path.clone(),
+            message: "corrupt archive".to_string(),
+        },
+        ExtractionRunObservation::DocumentFinished {
+            path: document_path.clone(),
+        },
+    ];
+    observations.extend(warnings.into_iter().map(|warning| {
+        ExtractionRunObservation::DocumentWarning {
+            path: document_path.clone(),
+            warning,
+        }
+    }));
+    observations.extend(outcomes.into_iter().map(ExtractionRunObservation::Terminal));
+
+    let mut covered_diagnostics = BTreeSet::new();
+    let mut covered_warnings = BTreeSet::new();
+    let mut covered_outcomes = BTreeSet::new();
+    let mut skipped_duplicate_flags = 0;
+    let mut image_size_limit_flags = 0;
+
+    for observation in observations {
+        let (label, check) = match &observation {
+            ExtractionRunObservation::DiscoveringDocuments { scope, .. } => {
+                let tag = match scope {
+                    DocumentDiscoveryScope::RequestedInputs => {
+                        "DiscoveringDocuments::RequestedInputs"
+                    }
+                    DocumentDiscoveryScope::RecursiveDirectories => {
+                        "DiscoveringDocuments::RecursiveDirectories"
+                    }
+                };
+                (tag, LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::DocumentDiscoveryFinished { .. } => {
+                ("DocumentDiscoveryFinished", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::FilteringEpubs { .. } => {
+                ("FilteringEpubs", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::EpubFilteringFinished { .. } => {
+                ("EpubFilteringFinished", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::DeduplicatingEpubs { .. } => {
+                ("DeduplicatingEpubs", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::EpubDeduplicationFinished { .. } => {
+                ("EpubDeduplicationFinished", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::MissingInput { .. } => {
+                covered_diagnostics.insert("MissingInput");
+                ("MissingInput", LineCheck::MustEmitAndSweep)
+            }
+            ExtractionRunObservation::UnsupportedInput { .. } => {
+                covered_diagnostics.insert("UnsupportedInput");
+                ("UnsupportedInput", LineCheck::MustEmitAndSweep)
+            }
+            ExtractionRunObservation::SkippedNonEpubInput { .. } => {
+                covered_diagnostics.insert("SkippedNonEpubInput");
+                ("SkippedNonEpubInput", LineCheck::MustEmitAndSweep)
+            }
+            ExtractionRunObservation::SkippedDuplicateEpub { .. } => {
+                covered_diagnostics.insert("SkippedDuplicateEpub");
+                ("SkippedDuplicateEpub", LineCheck::MustNameValidFlags)
+            }
+            ExtractionRunObservation::DocumentDiscoveryFailed { .. } => {
+                covered_diagnostics.insert("DocumentDiscoveryFailed");
+                ("DocumentDiscoveryFailed", LineCheck::MustEmitAndSweep)
+            }
+            ExtractionRunObservation::UnreadableEpubDeclarations { purpose, .. } => {
+                let tag = match purpose {
+                    EpubDeclarationPurpose::Filtering => "UnreadableEpubDeclarations::Filtering",
+                    EpubDeclarationPurpose::Deduplication => {
+                        "UnreadableEpubDeclarations::Deduplication"
+                    }
+                };
+                covered_diagnostics.insert(tag);
+                (tag, LineCheck::MustEmitAndSweep)
+            }
+            ExtractionRunObservation::ExtractionStarted { .. } => {
+                ("ExtractionStarted", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::DocumentStarted { .. } => {
+                ("DocumentStarted", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::DocumentError { .. } => {
+                ("DocumentError", LineCheck::MustEmitAndSweep)
+            }
+            ExtractionRunObservation::DocumentWarning { warning, .. } => {
+                let (tag, check) = match warning {
+                    DocumentExtractionWarning::ArchiveImageAcquisitionFailed { .. } => {
+                        ("ArchiveImageAcquisitionFailed", LineCheck::MustEmitAndSweep)
+                    }
+                    DocumentExtractionWarning::ExtensionFallback { .. } => {
+                        ("ExtensionFallback", LineCheck::MustEmitAndSweep)
+                    }
+                    DocumentExtractionWarning::CoverDefaultToJpeg { .. } => {
+                        ("CoverDefaultToJpeg", LineCheck::MustEmitAndSweep)
+                    }
+                    DocumentExtractionWarning::UnsupportedCoverFormat { .. } => {
+                        ("UnsupportedCoverFormat", LineCheck::MustEmitAndSweep)
+                    }
+                    DocumentExtractionWarning::ImageSizeLimitExceeded { .. } => {
+                        ("ImageSizeLimitExceeded", LineCheck::MustNameValidFlags)
+                    }
+                    DocumentExtractionWarning::ConversionSkipped { .. } => {
+                        ("ConversionSkipped", LineCheck::MustEmitAndSweep)
+                    }
+                    DocumentExtractionWarning::AnimatedConversionSkipped { .. } => {
+                        ("AnimatedConversionSkipped", LineCheck::MustEmitAndSweep)
+                    }
+                    DocumentExtractionWarning::ConversionFailed { .. } => {
+                        ("ConversionFailed", LineCheck::MustEmitAndSweep)
+                    }
+                };
+                covered_warnings.insert(tag);
+                (tag, check)
+            }
+            ExtractionRunObservation::DocumentFinished { .. } => {
+                ("DocumentFinished", LineCheck::ProgressOnly)
+            }
+            ExtractionRunObservation::Terminal(outcome) => {
+                let tag = match outcome {
+                    ExtractionRunOutcome::NoDocuments { .. } => "NoDocuments",
+                    ExtractionRunOutcome::NoOutput {
+                        output_kind,
+                        failed_documents,
+                        ..
+                    } => match (output_kind, failed_documents.is_some()) {
+                        (ExtractionOutputKind::Images, false) => "NoOutput::Images",
+                        (ExtractionOutputKind::Images, true) => "NoOutput::Images::Failed",
+                        (ExtractionOutputKind::Covers, false) => "NoOutput::Covers",
+                        (ExtractionOutputKind::Covers, true) => "NoOutput::Covers::Failed",
+                    },
+                    ExtractionRunOutcome::ProducedOutput(output) => match (
+                        output.output_kind(),
+                        output.conversion().is_some(),
+                        output.gif_routing().is_some(),
+                        outcome.failed_documents().is_some(),
+                    ) {
+                        (ExtractionOutputKind::Images, false, false, false) => {
+                            "ProducedOutput::Images::Plain"
+                        }
+                        (ExtractionOutputKind::Images, false, false, true) => {
+                            "ProducedOutput::Images::Plain::Failed"
+                        }
+                        (ExtractionOutputKind::Images, true, false, _) => {
+                            "ProducedOutput::Images::Converted"
+                        }
+                        (ExtractionOutputKind::Images, false, true, _) => {
+                            "ProducedOutput::Images::GifRouted"
+                        }
+                        (ExtractionOutputKind::Images, true, true, _) => {
+                            "ProducedOutput::Images::Combined"
+                        }
+                        (ExtractionOutputKind::Covers, false, false, _) => {
+                            "ProducedOutput::Covers::Plain"
+                        }
+                        (ExtractionOutputKind::Covers, true, false, _) => {
+                            "ProducedOutput::Covers::Converted"
+                        }
+                        (ExtractionOutputKind::Covers, false, true, _) => {
+                            "ProducedOutput::Covers::GifRouted"
+                        }
+                        (ExtractionOutputKind::Covers, true, true, _) => {
+                            "ProducedOutput::Covers::Combined"
+                        }
+                    },
+                };
+                covered_outcomes.insert(tag);
+                (tag, LineCheck::MustEmitAndSweep)
+            }
+        };
+
+        let is_skipped_duplicate = matches!(
+            observation,
+            ExtractionRunObservation::SkippedDuplicateEpub { .. }
+        );
+        let is_image_size_limit = matches!(
+            observation,
+            ExtractionRunObservation::DocumentWarning {
+                warning: DocumentExtractionWarning::ImageSizeLimitExceeded { .. },
+                ..
+            }
+        );
+
+        let lines = render_captured_lines(|presentation| {
+            presentation.on_observation(observation);
+        });
+
+        match check {
+            LineCheck::MustNameValidFlags => {
+                assert_eq!(
+                    lines.len(),
+                    1,
+                    "{label} should render one line to verify: {lines:?}"
+                );
+                let verified = verifier.assert_names_valid_flags(&lines[0]);
+                if is_skipped_duplicate {
+                    skipped_duplicate_flags += verified;
+                }
+                if is_image_size_limit {
+                    image_size_limit_flags += verified;
+                }
+            }
+            LineCheck::MustEmitAndSweep => {
+                assert!(
+                    !lines.is_empty(),
+                    "{label} should render at least one line to verify"
+                );
+                for line in &lines {
+                    verifier.assert_valid_flags(line);
+                }
+            }
+            LineCheck::ProgressOnly => {
+                for line in &lines {
+                    verifier.assert_valid_flags(line);
+                }
+            }
+        }
+    }
+
+    assert_eq!(
+        covered_diagnostics.len(),
+        7,
+        "every Document selection diagnostic template should be covered: {covered_diagnostics:?}"
+    );
+    assert_eq!(
+        covered_warnings.len(),
+        8,
+        "all eight DocumentExtractionWarning variants should be covered: {covered_warnings:?}"
+    );
+    assert_eq!(
+        covered_outcomes.len(),
+        14,
+        "every terminal ExtractionRunOutcome summary shape should be covered: {covered_outcomes:?}"
+    );
+    assert!(
+        skipped_duplicate_flags > 0,
+        "SkippedDuplicateEpub should name at least one CLI flag (--keep-duplicates)"
+    );
+    assert!(
+        image_size_limit_flags > 0,
+        "ImageSizeLimitExceeded should name at least one CLI flag (--max-image-size)"
+    );
 }
