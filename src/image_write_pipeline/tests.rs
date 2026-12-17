@@ -141,7 +141,7 @@ fn required_cover_defaults_unidentified_evidence_to_jpeg_and_emits_it() {
     assert_eq!(result.tally.normal_images(), 0);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::CoverDefaultToJpeg {
+        vec![DocumentExtractionWarning::CoverDefaultToJpeg {
             mime: "application/octet-stream".to_string(),
         }]
     );
@@ -183,7 +183,7 @@ fn required_cover_filtered_without_emission_leaves_no_written_cover() {
     assert_eq!(result.tally.emitted(), 0);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::UnsupportedCoverFormat {
+        vec![DocumentExtractionWarning::UnsupportedCoverFormat {
             format: ImageFormat::Jpg,
         }]
     );
@@ -248,7 +248,7 @@ fn required_cover_conversion_skip_is_a_written_cover_in_its_original_bytes() {
     assert_eq!(result.tally.conversion_skipped(), 1);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ConversionSkipped {
+        vec![DocumentExtractionWarning::ConversionSkipped {
             source_name: "OPS/cover.svg".to_string(),
             format: ImageFormat::Svg,
         }]
@@ -289,7 +289,7 @@ fn required_cover_conversion_failure_is_a_written_cover_in_its_original_bytes() 
     assert_eq!(result.tally.conversion_skipped(), 1);
     assert!(matches!(
         &result.warnings[..],
-        [ImageWriteWarning::ConversionFailed { source_name, detail }]
+        [DocumentExtractionWarning::ConversionFailed { source_name, detail }]
             if source_name == "OPS/cover.png" && detail == "Failed to decode image"
     ));
     assert_eq!(fs::read(temp_dir.join("sample.png")).unwrap(), corrupt_png);
@@ -325,7 +325,7 @@ fn animated_gif_under_conversion_is_kept_in_its_original_bytes() {
     assert_eq!(result.tally.converted(), 1);
     assert!(matches!(
         &result.warnings[..],
-        [ImageWriteWarning::AnimatedConversionSkipped { source_name, format: ImageFormat::Gif }]
+        [DocumentExtractionWarning::AnimatedConversionSkipped { source_name, format: ImageFormat::Gif }]
             if source_name == "word/media/image1.gif"
     ));
     assert_eq!(fs::read(temp_dir.join("sample_1.gif")).unwrap(), animated);
@@ -360,7 +360,7 @@ fn required_animated_gif_cover_is_a_written_cover_in_its_original_bytes() {
     assert_eq!(result.tally.conversion_skipped(), 1);
     assert!(matches!(
         &result.warnings[..],
-        [ImageWriteWarning::AnimatedConversionSkipped { source_name, .. }]
+        [DocumentExtractionWarning::AnimatedConversionSkipped { source_name, .. }]
             if source_name == "OPS/cover.gif"
     ));
     assert_eq!(fs::read(temp_dir.join("sample.gif")).unwrap(), animated);
@@ -575,11 +575,11 @@ fn extension_fallback_warning_precedes_tail_failure_and_later_source_emits() {
     assert!(matches!(
         &result.warnings[..],
         [
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: extension_source_name,
                 format: ImageFormat::Png,
             },
-            ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: acquisition_source_name,
                 detail,
             }
@@ -636,15 +636,15 @@ fn multiple_sources_keep_discovery_warnings_before_conversion_warnings() {
     assert_eq!(
         result.warnings,
         vec![
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: "media/first.svg".to_string(),
                 format: ImageFormat::Svg,
             },
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: "media/second.png".to_string(),
                 format: ImageFormat::Png,
             },
-            ImageWriteWarning::ConversionSkipped {
+            DocumentExtractionWarning::ConversionSkipped {
                 source_name: "media/first.svg".to_string(),
                 format: ImageFormat::Svg,
             },
@@ -706,7 +706,7 @@ fn path_extension_outranks_mime_and_emits_fallback_warning() {
     assert_eq!(result.tally.emitted(), 1);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ExtensionFallback {
+        vec![DocumentExtractionWarning::ExtensionFallback {
             source_name: "word/media/image.png".to_string(),
             format: ImageFormat::Png,
         }]
@@ -744,11 +744,11 @@ fn every_unreadable_normal_source_warns_whatever_its_name() {
     assert_eq!(
         result.warnings,
         vec![
-            ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "../outside.png".to_string(),
                 detail: "escaping source could not be opened".to_string(),
             },
-            ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "word/media/image.png".to_string(),
                 detail: "ordinary source could not be opened".to_string(),
             },
@@ -780,11 +780,11 @@ fn normal_conversion_skip_writes_original_and_preserves_warning_order() {
     assert_eq!(
         result.warnings,
         vec![
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: "media/image.svg".to_string(),
                 format: ImageFormat::Svg,
             },
-            ImageWriteWarning::ConversionSkipped {
+            DocumentExtractionWarning::ConversionSkipped {
                 source_name: "media/image.svg".to_string(),
                 format: ImageFormat::Svg,
             },
@@ -815,7 +815,7 @@ fn normal_conversion_failure_writes_original_and_counts_skip() {
     assert_eq!(result.tally.conversion_skipped(), 1);
     assert!(matches!(
         &result.warnings[..],
-        [ImageWriteWarning::ConversionFailed { source_name, detail }]
+        [DocumentExtractionWarning::ConversionFailed { source_name, detail }]
             if source_name == "image.png" && detail == "Failed to decode image"
     ));
     assert_eq!(fs::read(temp_dir.join("sample.png")).unwrap(), original);
@@ -876,7 +876,7 @@ fn matching_conversion_target_preserves_original_without_conversion_count() {
     assert_eq!(result.tally.conversion_skipped(), 0);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ExtensionFallback {
+        vec![DocumentExtractionWarning::ExtensionFallback {
             source_name: "image.png".to_string(),
             format: ImageFormat::Png,
         }]
@@ -940,10 +940,10 @@ fn mime_is_used_only_after_magic_and_extension_evidence_fail() {
 
 #[test]
 fn constructed_results_carry_their_facts_through_the_fold() {
-    let earlier_warning = ImageWriteWarning::UnsupportedCoverFormat {
+    let earlier_warning = DocumentExtractionWarning::UnsupportedCoverFormat {
         format: ImageFormat::Emf,
     };
-    let later_warning = ImageWriteWarning::ConversionFailed {
+    let later_warning = DocumentExtractionWarning::ConversionFailed {
         source_name: "OPS/cover.png".to_string(),
         detail: "encoder rejected the payload".to_string(),
     };
@@ -1103,7 +1103,7 @@ fn preparation_falls_back_to_original_bytes_for_an_unsupported_source() {
                 format: ImageFormat::Svg,
                 role: EmittedImageRole::ConversionSkipped,
             },
-            conversion_warning: Some(ImageWriteWarning::ConversionSkipped {
+            conversion_warning: Some(DocumentExtractionWarning::ConversionSkipped {
                 ref source_name,
                 format: ImageFormat::Svg,
             }),
@@ -1130,7 +1130,7 @@ fn preparation_falls_back_with_the_error_detail_when_conversion_fails() {
                 format: ImageFormat::Png,
                 role: EmittedImageRole::ConversionSkipped,
             },
-            conversion_warning: Some(ImageWriteWarning::ConversionFailed {
+            conversion_warning: Some(DocumentExtractionWarning::ConversionFailed {
                 ref source_name,
                 ref detail,
             }),
@@ -1164,7 +1164,7 @@ fn unavailable_required_cover_writes_no_cover_and_keeps_its_acquisition_warning(
     );
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ArchiveImageAcquisitionFailed {
+        vec![DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name: "OPS/cover.jpg".to_string(),
             detail: "entry is missing".to_string(),
         }]
@@ -1197,11 +1197,11 @@ fn cover_scope_appends_fallback_facts_after_cover_attempt_facts() {
     assert_eq!(
         result.warnings,
         vec![
-            ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "OPS/cover.jpg".to_string(),
                 detail: "entry is missing".to_string(),
             },
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: "OPS/page.png".to_string(),
                 format: ImageFormat::Png,
             },
@@ -1247,11 +1247,11 @@ fn cover_scope_fallback_emission_failure_keeps_earlier_cover_facts() {
     assert_eq!(
         failure.partial.warnings,
         vec![
-            ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "OPS/cover.jpg".to_string(),
                 detail: "entry is missing".to_string(),
             },
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: "OPS/page.png".to_string(),
                 format: ImageFormat::Png,
             },
@@ -1301,7 +1301,7 @@ fn image_past_the_size_limit_warns_and_the_others_number_without_it() {
     assert_eq!(result.tally.emitted(), 2);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ImageSizeLimitExceeded {
+        vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "word/media/image2.png".to_string(),
             limit: limit_of("4K"),
         }]
@@ -1330,7 +1330,7 @@ fn image_to_convert_past_the_size_limit_warns_before_conversion() {
     assert_eq!(result.tally.emitted(), 0);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ImageSizeLimitExceeded {
+        vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "word/media/image1.png".to_string(),
             limit: limit_of("4K"),
         }]
@@ -1367,7 +1367,7 @@ fn streamed_conversion_skip_that_fails_to_read_warns_only_for_the_read() {
     assert_eq!(result.tally.emitted(), 0);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ArchiveImageAcquisitionFailed {
+        vec![DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name: "word/media/image1.svg".to_string(),
             detail: "injected archive resource failure".to_string(),
         }]
@@ -1399,7 +1399,7 @@ fn required_cover_past_the_size_limit_permits_another_candidate() {
     assert_eq!(result.tally.emitted(), 0);
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::ImageSizeLimitExceeded {
+        vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "OPS/cover.png".to_string(),
             limit: limit_of("4K"),
         }]
@@ -1440,7 +1440,7 @@ fn preparation_plan_needs_the_bytes_only_for_a_real_conversion() {
         plan_preparation("a.emf", ImageFormat::Emf, &converting),
         PreparationPlan::Original {
             role: EmittedImageRole::ConversionSkipped,
-            conversion_warning: Some(ImageWriteWarning::ConversionSkipped {
+            conversion_warning: Some(DocumentExtractionWarning::ConversionSkipped {
                 format: ImageFormat::Emf,
                 ..
             })

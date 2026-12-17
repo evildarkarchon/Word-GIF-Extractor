@@ -15,12 +15,14 @@
 //! the Extraction run and Extraction run presentation all depend on this module,
 //! and it depends on none of them.
 //!
-//! The outward dependencies are Document extraction and the Emitted image tally.
-//! The wording of a [`DocumentExtractionWarning`] is owned by Document extraction
-//! and transported here opaquely, and [`ExtractionRunOutcomeAccumulator`] folds
-//! the facts that module retains. Document extraction never observes a run, so
-//! that edge does not come back. The fold adds Emitted image tallies, whose leaf
-//! module imports nothing, so that edge cannot come back either (ADR-0017).
+//! The outward dependencies are Document extraction and the leaf modules
+//! `document_extraction_warning` and `emitted_image_tally`. A
+//! [`DocumentExtractionWarning`] is a structured fact transported here without
+//! terminal wording, which belongs to Extraction run presentation, and
+//! [`ExtractionRunOutcomeAccumulator`] folds the facts Document extraction
+//! retains. Document extraction never observes a run, and neither leaf module
+//! imports anything from the Image write pipeline, so no edge can close a cycle
+//! (ADR-0017, as amended by ADR-0035).
 //!
 //! # What is deliberately absent
 //!
@@ -33,9 +35,8 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use crate::document_extraction::{
-    ApplicableOutcomeFacts, DocumentExtractionFacts, DocumentExtractionWarning,
-};
+use crate::document_extraction::{ApplicableOutcomeFacts, DocumentExtractionFacts};
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::EmittedImageTally;
 
 /// Scope of the Document discovery phase reported in the observation stream.
@@ -458,10 +459,11 @@ pub(crate) enum ExtractionRunObservation {
     ExtractionStarted { total: usize, cover_only: bool },
     /// A document is about to be processed.
     DocumentStarted { path: PathBuf, display_name: String },
-    /// A document produced an opaque non-fatal warning while processing.
+    /// A document produced a structured non-fatal warning while processing.
     ///
-    /// The run transports the Document extraction-owned value together with the
-    /// originating document path; it never renders or reconstructs the wording.
+    /// The run transports the structured warning fact together with the
+    /// originating document path; Extraction run presentation owns its wording
+    /// (ADR-0035).
     DocumentWarning {
         path: PathBuf,
         warning: DocumentExtractionWarning,

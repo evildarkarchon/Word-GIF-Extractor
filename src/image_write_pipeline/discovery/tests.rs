@@ -319,7 +319,7 @@ fn accepted_with(
     source_name: &str,
     data: Vec<u8>,
     format: ImageFormat,
-    warnings: Vec<ImageWriteWarning>,
+    warnings: Vec<DocumentExtractionWarning>,
 ) -> DiscoveredImage {
     DiscoveredImage {
         outcome: ArchiveImageDiscoveryOutcome::Accepted(AcceptedImage {
@@ -391,7 +391,7 @@ fn path_extension_outranks_mime_and_emits_the_fallback_warning() {
             "word/media/image.png",
             payload,
             ImageFormat::Png,
-            vec![ImageWriteWarning::ExtensionFallback {
+            vec![DocumentExtractionWarning::ExtensionFallback {
                 source_name: "word/media/image.png".to_string(),
                 format: ImageFormat::Png,
             }]
@@ -551,7 +551,7 @@ fn required_cover_with_unidentified_evidence_continues_as_jpeg() {
             "OPS/cover.png",
             original.clone(),
             ImageFormat::Jpg,
-            vec![ImageWriteWarning::CoverDefaultToJpeg {
+            vec![DocumentExtractionWarning::CoverDefaultToJpeg {
                 mime: "application/octet-stream".to_string(),
             }]
         )
@@ -579,7 +579,7 @@ fn required_cover_whose_format_is_filtered_completes_with_a_warning() {
         discovered,
         DiscoveredImage {
             outcome: ArchiveImageDiscoveryOutcome::Completed,
-            warnings: vec![ImageWriteWarning::UnsupportedCoverFormat {
+            warnings: vec![DocumentExtractionWarning::UnsupportedCoverFormat {
                 format: ImageFormat::Jpg,
             }],
         }
@@ -608,10 +608,10 @@ fn required_cover_failing_mid_payload_returns_ordered_acquisition_facts() {
         DiscoveredImage {
             outcome: ArchiveImageDiscoveryOutcome::AcquisitionFailed,
             warnings: vec![
-                ImageWriteWarning::CoverDefaultToJpeg {
+                DocumentExtractionWarning::CoverDefaultToJpeg {
                     mime: "application/octet-stream".to_string(),
                 },
-                ImageWriteWarning::ArchiveImageAcquisitionFailed {
+                DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                     source_name: "OPS/cover.bin".to_string(),
                     detail: "injected archive resource failure".to_string(),
                 },
@@ -698,7 +698,7 @@ fn payload_past_the_limit_warns_and_reads_one_byte_beyond_it() {
         discovered,
         DiscoveredImage {
             outcome: ArchiveImageDiscoveryOutcome::ExceededSizeLimit,
-            warnings: vec![ImageWriteWarning::ImageSizeLimitExceeded {
+            warnings: vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
                 source_name: "word/media/image.png".to_string(),
                 limit: limit_of("2K"),
             }],
@@ -749,10 +749,10 @@ fn required_cover_past_the_limit_warns_after_its_identification_facts() {
         DiscoveredImage {
             outcome: ArchiveImageDiscoveryOutcome::ExceededSizeLimit,
             warnings: vec![
-                ImageWriteWarning::CoverDefaultToJpeg {
+                DocumentExtractionWarning::CoverDefaultToJpeg {
                     mime: "application/octet-stream".to_string(),
                 },
-                ImageWriteWarning::ImageSizeLimitExceeded {
+                DocumentExtractionWarning::ImageSizeLimitExceeded {
                     source_name: "OPS/cover.bin".to_string(),
                     limit: limit_of("2K"),
                 },
@@ -856,14 +856,14 @@ fn streamed_output_failure_is_an_output_error_not_a_shortfall() {
 fn shortfalls_become_the_warning_naming_their_source() {
     assert_eq!(
         PayloadShortfall::ExceedsLimit(limit_of("2K")).into_warning("word/media/big.png"),
-        ImageWriteWarning::ImageSizeLimitExceeded {
+        DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "word/media/big.png".to_string(),
             limit: limit_of("2K"),
         }
     );
     assert_eq!(
         PayloadShortfall::Unreadable(io::Error::other("broken")).into_warning("word/media/x.png"),
-        ImageWriteWarning::ArchiveImageAcquisitionFailed {
+        DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name: "word/media/x.png".to_string(),
             detail: "broken".to_string(),
         }

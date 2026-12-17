@@ -2,13 +2,13 @@
 
 use super::*;
 use crate::document_extraction::EpubCoverPolicy;
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::document_search_surface::FilesystemSearchSurface;
 use crate::document_selection::{
     DocumentSelectionOptions, EpubFilter, SelectedDocument, SelectedEpub, select_documents,
 };
 use crate::epub_declarations::EpubFileDeclarations;
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::ImageWriteWarning;
 use crate::test_support::{
     MINIMAL_PNG, SilentExtractionRunObserver, acquisition_failure_sources, corrupt_stored_payload,
     pipeline_accepting, temp_test_dir, write_epub_with_one_image, write_stored_epub_fixture,
@@ -163,7 +163,7 @@ fn missing_manifest_resource_warns_and_later_image_is_extracted() {
     assert_eq!(result.tally.emitted(), 1);
     assert!(matches!(
         &result.warnings[..],
-        [ImageWriteWarning::ArchiveImageAcquisitionFailed {
+        [DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name,
             detail,
         }] if source_name == "OEBPS/images/a.png"
@@ -574,7 +574,7 @@ fn invalid_percent_escape_warning_names_the_resolved_reference() {
     assert!(
         matches!(
             &result.warnings[..],
-            [ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            [DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name,
                 detail,
             }] if source_name == "OEBPS/images/image%ZZ.png"
@@ -614,7 +614,7 @@ fn escaping_reference_warns_and_later_image_is_extracted() {
     assert!(
         matches!(
             &result.warnings[..],
-            [ImageWriteWarning::ArchiveImageAcquisitionFailed {
+            [DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name,
                 detail,
             }] if source_name == "OEBPS/../../outside.png"

@@ -10,6 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::conversion::{ConversionOutcome, ConversionPolicy};
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
@@ -73,65 +74,6 @@ impl ImageWritePolicy {
     }
 }
 
-/// Structured warning facts produced by the Image write pipeline.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ImageWriteWarning {
-    ArchiveImageAcquisitionFailed {
-        source_name: String,
-        detail: String,
-    },
-    ExtensionFallback {
-        source_name: String,
-        format: ImageFormat,
-    },
-    CoverDefaultToJpeg {
-        mime: String,
-    },
-    UnsupportedCoverFormat {
-        format: ImageFormat,
-    },
-    /// A source's payload ran past the Image size limit, so nothing was written
-    /// for it, whatever its Image write purpose (ADR-0030). `source_name` is the
-    /// source's diagnostic name.
-    ImageSizeLimitExceeded {
-        source_name: String,
-        limit: ImageSizeLimit,
-    },
-    /// An image's conversion was unsupported, whatever its Image write purpose.
-    /// `source_name` is the source's diagnostic name, so two skipped images in one
-    /// document warn apart.
-    ConversionSkipped {
-        source_name: String,
-        format: ImageFormat,
-    },
-    /// An image was left unconverted because it is animated, and converting it would
-    /// keep only its first frame (ADR-0034). It is emitted conversion-skipped, like
-    /// [`Self::ConversionSkipped`], and `source_name` names the image the same way.
-    AnimatedConversionSkipped {
-        source_name: String,
-        format: ImageFormat,
-    },
-    /// An image's conversion failed, whatever its Image write purpose.
-    /// `source_name` is the source's diagnostic name, as for [`Self::ConversionSkipped`].
-    ConversionFailed {
-        source_name: String,
-        detail: String,
-    },
-}
-
-impl ImageWriteWarning {
-    /// Creates one non-fatal archive resource acquisition warning fact.
-    pub(crate) fn archive_image_acquisition_failed(
-        source_name: impl Into<String>,
-        error: impl fmt::Display,
-    ) -> Self {
-        Self::ArchiveImageAcquisitionFailed {
-            source_name: source_name.into(),
-            detail: error.to_string(),
-        }
-    }
-}
-
 /// Complete observable outcome of one Image write pipeline invocation.
 ///
 /// The Emitted image tally records whether each emitted image was a normal image
@@ -139,7 +81,7 @@ impl ImageWriteWarning {
 #[derive(Debug, Default)]
 pub(crate) struct ImageWriteResult {
     pub(crate) tally: EmittedImageTally,
-    pub(crate) warnings: Vec<ImageWriteWarning>,
+    pub(crate) warnings: Vec<DocumentExtractionWarning>,
 }
 
 impl ImageWriteResult {
@@ -147,7 +89,7 @@ impl ImageWriteResult {
     ///
     /// There is nothing to validate: a tally can only grow by recording images, so
     /// its totals are consistent however it was built.
-    fn new(tally: EmittedImageTally, warnings: Vec<ImageWriteWarning>) -> Self {
+    fn new(tally: EmittedImageTally, warnings: Vec<DocumentExtractionWarning>) -> Self {
         Self { tally, warnings }
     }
 
@@ -260,7 +202,7 @@ enum PreparationPlan<'policy> {
     /// explains a conversion fallback, when there is one.
     Original {
         role: EmittedImageRole<'policy>,
-        conversion_warning: Option<ImageWriteWarning>,
+        conversion_warning: Option<DocumentExtractionWarning>,
     },
     /// The bytes have to be decoded and re-encoded, so the whole payload is needed.
     Convert(&'policy ConversionPolicy),
@@ -280,7 +222,7 @@ struct ImagePreparation<'policy> {
     /// The conversion-skipped, animated conversion-skipped or conversion-failed
     /// warning naming the source image, present exactly when conversion fell back
     /// to the original bytes.
-    conversion_warning: Option<ImageWriteWarning>,
+    conversion_warning: Option<DocumentExtractionWarning>,
 }
 
 impl<'policy> ImagePreparation<'policy> {
@@ -294,7 +236,7 @@ impl<'policy> ImagePreparation<'policy> {
 
     /// Resolves a conversion fallback: the original `data` is emitted under
     /// `format` as a conversion-skipped image, beside `warning`.
-    fn fell_back(data: Vec<u8>, format: ImageFormat, warning: ImageWriteWarning) -> Self {
+    fn fell_back(data: Vec<u8>, format: ImageFormat, warning: DocumentExtractionWarning) -> Self {
         Self {
             image: PreparedImage {
                 data,
@@ -511,7 +453,7 @@ impl RequiredCoverVisitor<'_, '_> {
     pub(crate) fn unreadable(&mut self, manifest_path: &str, error: impl fmt::Display) {
         self.facts
             .warnings
-            .push(ImageWriteWarning::archive_image_acquisition_failed(
+            .push(DocumentExtractionWarning::archive_image_acquisition_failed(
                 manifest_path,
                 error,
             ));
@@ -686,12 +628,12 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
     /// Every such source warns, whatever its name: a source name never decides
     /// where a file is written, so no name is grounds for a silent skip.
     pub(crate) fn unreadable(&mut self, source: ArchiveImageSource, error: impl fmt::Display) {
-        self.facts
-            .discovery_warnings
-            .push(ImageWriteWarning::archive_image_acquisition_failed(
+        self.facts.discovery_warnings.push(
+            DocumentExtractionWarning::archive_image_acquisition_failed(
                 source.diagnostic_name(),
                 error,
-            ));
+            ),
+        );
     }
 
     /// Finishes Image file emission and returns phase-ordered warning facts.
@@ -734,8 +676,8 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
 /// whichever order the sources produced them in.
 #[derive(Default)]
 struct NormalImageFacts {
-    discovery_warnings: Vec<ImageWriteWarning>,
-    conversion_warnings: Vec<ImageWriteWarning>,
+    discovery_warnings: Vec<DocumentExtractionWarning>,
+    conversion_warnings: Vec<DocumentExtractionWarning>,
     tally: EmittedImageTally,
 }
 
@@ -819,7 +761,7 @@ fn plan_preparation<'policy>(
         },
         Some(ConversionOutcome::UnsupportedSource(original_format)) => PreparationPlan::Original {
             role: EmittedImageRole::ConversionSkipped,
-            conversion_warning: Some(ImageWriteWarning::ConversionSkipped {
+            conversion_warning: Some(DocumentExtractionWarning::ConversionSkipped {
                 source_name: source_name.to_string(),
                 format: original_format,
             }),
@@ -858,7 +800,7 @@ fn convert_accepted<'policy>(
         Ok(ConversionOutcome::UnsupportedSource(original_format)) => ImagePreparation::fell_back(
             image.data,
             original_format,
-            ImageWriteWarning::ConversionSkipped {
+            DocumentExtractionWarning::ConversionSkipped {
                 source_name: image.source_name,
                 format: original_format,
             },
@@ -868,7 +810,7 @@ fn convert_accepted<'policy>(
         Ok(ConversionOutcome::AnimatedSource(original_format)) => ImagePreparation::fell_back(
             image.data,
             original_format,
-            ImageWriteWarning::AnimatedConversionSkipped {
+            DocumentExtractionWarning::AnimatedConversionSkipped {
                 source_name: image.source_name,
                 format: original_format,
             },
@@ -876,7 +818,7 @@ fn convert_accepted<'policy>(
         Err(error) => ImagePreparation::fell_back(
             image.data,
             image.format,
-            ImageWriteWarning::ConversionFailed {
+            DocumentExtractionWarning::ConversionFailed {
                 source_name: image.source_name,
                 detail: error.to_string(),
             },

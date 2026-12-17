@@ -27,6 +27,7 @@
 //! If either trade-off changes — the repository gains a second package, or the
 //! overlap grows past a few helpers — the workspace crate becomes the better option.
 
+use clap::CommandFactory;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -37,14 +38,16 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 
+use crate::Args;
 use crate::conversion::{ConversionPolicy, ConversionRequest, ConversionTarget};
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::document_search_surface::{
     DocumentSearchSurface, DocumentSearchTraversal, InspectedKind, TraversalFailure, TraversedEntry,
 };
 use crate::epub_declarations::{EpubDeclarationError, EpubDeclarationSource, EpubDeclarations};
 use crate::extraction_run_observation::{ExtractionRunObservation, ExtractionRunObserver};
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::{ImageWritePipeline, ImageWritePolicy, ImageWriteWarning};
+use crate::image_write_pipeline::{ImageWritePipeline, ImageWritePolicy};
 
 /// A temporary test path, removed when a passing test drops it.
 ///
@@ -707,11 +710,11 @@ pub(crate) fn pipeline_converting(
 ///
 /// Every other warning kind is skipped, so a test can pin which resources failed to
 /// be acquired without restating each failure's detail text.
-pub(crate) fn acquisition_failure_sources(warnings: &[ImageWriteWarning]) -> Vec<&str> {
+pub(crate) fn acquisition_failure_sources(warnings: &[DocumentExtractionWarning]) -> Vec<&str> {
     warnings
         .iter()
         .filter_map(|warning| match warning {
-            ImageWriteWarning::ArchiveImageAcquisitionFailed { source_name, .. } => {
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed { source_name, .. } => {
                 Some(source_name.as_str())
             }
             _ => None,
@@ -1317,6 +1320,148 @@ pub(crate) fn write_sparse_epub(path: &Path) {
 </package>"#,
         &[],
     );
+}
+
+/// Opening delimiters and quotes that may precede a CLI flag or its value in prose.
+///
+/// Sentence punctuation (`.`, `,`, `;`, `:`, `!`, `?`), hyphens (`-`), and underscores
+/// (`_`) are excluded so prefixed values such as `--convert .png`, `--formats=,png`, or
+/// tokens such as `..--cover-only` and `---cover-only` are not silently trimmed into valid
+/// tokens.
+const CLI_FLAG_LEADING_PUNCTUATION: &[char] = &['(', '[', '{', '<', '"', '\'', '`'];
+
+/// Closing delimiters, quotes, and sentence punctuation that may follow a CLI flag or its
+/// value in prose.
+///
+/// Hyphens (`-`) and underscores (`_`) are excluded so malformed spellings such as
+/// `--cover_only` or `--cover-only-` are rejected rather than silently trimmed.
+const CLI_FLAG_TRAILING_PUNCTUATION: &[char] = &[
+    ')', ']', '}', '>', '"', '\'', '`', ',', '.', ';', ':', '!', '?',
+];
+
+/// Strips leading opening wrappers and trailing closing/sentence punctuation from one token.
+fn trim_cli_token(token: &str) -> &str {
+    token
+        .trim_start_matches(CLI_FLAG_LEADING_PUNCTUATION)
+        .trim_end_matches(CLI_FLAG_TRAILING_PUNCTUATION)
+}
+
+/// Verifies `--<long>` CLI flag references in user-facing text against [`Args::command`].
+///
+/// Scans whitespace-separated tokens after stripping surrounding prose punctuation.
+/// Every matched `--<long>` flag must be defined on [`Args`], and whenever a matched
+/// flag takes values from a closed set of possible values (such as `--convert` or
+/// `--formats`), its value token must match one of the accepted values.
+pub(crate) struct CliFlagVerifier {
+    command: clap::Command,
+}
+
+impl CliFlagVerifier {
+    /// Builds a verifier backed by [`Args::command`].
+    pub(crate) fn for_args() -> Self {
+        Self {
+            command: Args::command(),
+        }
+    }
+
+    /// Sweep mode: verifies every `--<long>` token in `text` and returns how many were verified.
+    ///
+    /// Permits text that mentions zero flags, for sweeping rendered templates where
+    /// only some messages carry CLI flag hints.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any `--<long>` token names a flag `Args` does not define, attaches an
+    /// inline `=value` to a switch flag, attaches an empty inline `=` value to a
+    /// value-taking flag, or omits or misspells the value of a flag with a closed set of
+    /// possible values.
+    #[track_caller]
+    pub(crate) fn assert_valid_flags(&self, text: &str) -> usize {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut flags_verified = 0;
+
+        for (index, word) in words.iter().enumerate() {
+            let trimmed = trim_cli_token(word);
+            let Some(after_prefix) = trimmed.strip_prefix("--") else {
+                continue;
+            };
+            if after_prefix.is_empty() {
+                continue;
+            }
+
+            let (long, inline_value) = match after_prefix.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (after_prefix, None),
+            };
+
+            let argument = self
+                .command
+                .get_arguments()
+                .find(|argument| argument.get_long() == Some(long))
+                .unwrap_or_else(|| panic!("{text:?} names --{long}, which Args does not define"));
+
+            assert!(
+                inline_value.is_none() || argument.get_action().takes_values(),
+                "{text:?} gives --{long} a value, but Args defines it as a switch"
+            );
+            if let Some(inline) = inline_value {
+                assert!(
+                    !trim_cli_token(inline).is_empty(),
+                    "{text:?} names --{long} without its value"
+                );
+            }
+
+            // A switch reports `true` and `false` as its possible values without
+            // taking either from the command line, so only a flag that takes a
+            // value has one to check in the wording.
+            let possible_values = argument.get_possible_values();
+            if argument.get_action().takes_values() && !possible_values.is_empty() {
+                let raw_value = inline_value.or_else(|| words.get(index + 1).copied());
+                let value = raw_value
+                    .map(trim_cli_token)
+                    .filter(|token| !token.is_empty())
+                    .unwrap_or_else(|| panic!("{text:?} names --{long} without its value"));
+
+                let assert_possible = |candidate: &str| {
+                    assert!(
+                        !candidate.is_empty()
+                            && possible_values
+                                .iter()
+                                .any(|possible| possible.matches(candidate, false)),
+                        "{text:?} gives --{long} the value {value:?}, which Args does not accept"
+                    );
+                };
+
+                if let Some(delimiter) = argument.get_value_delimiter() {
+                    for part in value.split(delimiter) {
+                        assert_possible(part);
+                    }
+                } else {
+                    assert_possible(value);
+                }
+            }
+
+            flags_verified += 1;
+        }
+
+        flags_verified
+    }
+
+    /// Non-vacuous mode: verifies every `--<long>` token in `text` and requires at least one.
+    ///
+    /// Use this for surfaces known to carry a CLI flag hint or option name so a
+    /// scanner regression cannot pass silently by matching zero tokens.
+    ///
+    /// # Panics
+    ///
+    /// Panics under the same conditions as [`Self::assert_valid_flags`], and also
+    /// panics if `text` contains no `--<long>` flag tokens.
+    #[track_caller]
+    pub(crate) fn assert_names_valid_flags(&self, text: &str) -> usize {
+        let flags_verified = self.assert_valid_flags(text);
+        assert!(flags_verified > 0, "{text:?} names no CLI flag to check");
+        flags_verified
+    }
 }
 
 #[cfg(test)]

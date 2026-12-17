@@ -10,9 +10,10 @@
 
 use super::*;
 use crate::conversion::ConversionTarget;
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::epub_declarations::EpubResourceDeclaration;
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::{ImageWritePolicy, ImageWriteWarning};
+use crate::image_write_pipeline::ImageWritePolicy;
 use crate::test_support::{
     MINIMAL_PNG, TempTestPath, acquisition_failure_sources, corrupt_stored_payload, file_names_in,
     pipeline_accepting, pipeline_converting, temp_test_dir, valid_png, write_stored_epub_fixture,
@@ -111,8 +112,8 @@ impl CoverFixture {
 }
 
 /// The non-fatal warning an unreadable cover records for a declared but absent entry.
-fn not_found(source_name: &str) -> ImageWriteWarning {
-    ImageWriteWarning::archive_image_acquisition_failed(
+fn not_found(source_name: &str) -> DocumentExtractionWarning {
+    DocumentExtractionWarning::archive_image_acquisition_failed(
         source_name,
         format!("EPUB resource not found: {source_name}"),
     )
@@ -246,7 +247,7 @@ fn a_written_cover_is_terminal_before_the_filename_candidate_and_fallback() {
                 ConversionTarget::Png,
                 None,
             ),
-            ImageWriteWarning::ConversionSkipped {
+            DocumentExtractionWarning::ConversionSkipped {
                 source_name: "OEBPS/images/art.svg".to_string(),
                 format: ImageFormat::Svg,
             },
@@ -262,7 +263,7 @@ fn a_written_cover_is_terminal_before_the_filename_candidate_and_fallback() {
                 ConversionTarget::Jpg,
                 None,
             ),
-            ImageWriteWarning::ConversionFailed {
+            DocumentExtractionWarning::ConversionFailed {
                 source_name: "OEBPS/images/art.png".to_string(),
                 detail: "Failed to decode image".to_string(),
             },
@@ -355,7 +356,7 @@ fn a_filtered_declared_cover_hands_over_to_the_filename_candidate() {
     );
     assert_eq!(
         result.warnings,
-        vec![ImageWriteWarning::UnsupportedCoverFormat {
+        vec![DocumentExtractionWarning::UnsupportedCoverFormat {
             format: ImageFormat::Png,
         }]
     );
@@ -431,7 +432,7 @@ fn cover_retry_warnings_precede_the_normal_fallback_warning() {
         vec![
             not_found("OEBPS/images/missing.png"),
             not_found("OEBPS/images/cover.jpg"),
-            ImageWriteWarning::ExtensionFallback {
+            DocumentExtractionWarning::ExtensionFallback {
                 source_name: "OEBPS/images/page.png".to_string(),
                 format: ImageFormat::Png,
             },
@@ -681,7 +682,7 @@ fn a_cover_emission_error_propagates_with_its_retained_facts() {
         failure.partial.warnings,
         vec![
             not_found("OEBPS/images/missing.png"),
-            ImageWriteWarning::CoverDefaultToJpeg {
+            DocumentExtractionWarning::CoverDefaultToJpeg {
                 mime: "application/octet-stream".to_string(),
             },
         ]
