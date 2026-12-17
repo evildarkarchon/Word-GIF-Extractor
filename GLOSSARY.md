@@ -41,7 +41,7 @@ The opaque facts retained by a Document extraction outcome: the document's Emitt
 _Avoid_: Image write result, extraction summary, raw counters
 
 **Document extraction warning**:
-A non-fatal, user-observable fact produced by Document extraction, exposed with stable wording while its Image write pipeline classification remains internal.
+A structured, non-fatal, user-observable fact produced during Document extraction by the Image write pipeline for an archive resource or image. It excludes terminal wording, which belongs to Extraction run presentation.
 _Avoid_: Image write warning, warning string
 
 **Document extraction error**:
@@ -101,7 +101,7 @@ The project policy for parsing user options, validating option combinations with
 _Avoid_: Argument normalization, options builder
 
 **Image write pipeline**:
-The project policy for turning archive image sources into files on disk, including Archive image discovery, output naming, conversion outcomes, warning facts, the Emitted image tally, and special GIF routing. A conversion that cannot produce the requested bytes falls back the same way whatever the Image write purpose: the original bytes are emitted under their original Image format, as a conversion-skipped image.
+The project policy for turning archive image sources into files on disk, including Archive image discovery, output naming, conversion outcomes, Document extraction warnings, the Emitted image tally, and special GIF routing. A conversion that cannot produce the requested bytes falls back the same way whatever the Image write purpose: the original bytes are emitted under their original Image format, as a conversion-skipped image.
 _Avoid_: Save helper, output utility
 
 **Image file emission**:
