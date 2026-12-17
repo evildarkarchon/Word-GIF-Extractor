@@ -25,7 +25,7 @@ One structured, ordered fact emitted while an Extraction run progresses, spannin
 _Avoid_: Run event, progress callback, UI command
 
 **Extraction run presentation**:
-The project responsibility for turning Extraction run observations into terminal output, including progress display, diagnostic and warning rendering, terminal wording, and the terminal summary. It owns all user-facing wording and excludes outcome classification and observation ordering.
+The project responsibility for turning Extraction run observations into terminal output, including progress display, diagnostic and warning rendering, defaulted-input notice, and the terminal summary. It owns run-time terminal wording and excludes CLI option parsing, CLI option-validation wording, outcome classification, and observation ordering.
 _Avoid_: Terminal adapter, observer, renderer, UI
 
 **Document extraction**:
@@ -97,7 +97,7 @@ A non-fatal fact explaining why Document selection skipped a requested input or 
 _Avoid_: Warning string, selection error, progress message
 
 **Extraction run intake**:
-The project policy for turning parsed user options into one ready-to-run extraction request, including input fallback, image format selection, GIF-only behavior, conversion defaults, EPUB filters, and summary facts needed after the run completes.
+The project policy for parsing user options, validating option combinations with CLI-facing error wording, and turning valid options into one ready-to-run Extraction run request (plus any defaulted-input path), including input fallback, image format selection, GIF-only behavior, conversion defaults, and EPUB filters.
 _Avoid_: Argument normalization, options builder
 
 **Image write pipeline**:
