@@ -17,7 +17,7 @@ The terminal result of an Extraction run, distinguishing no selected documents, 
 _Avoid_: Run report, extraction summary, final counters
 
 **Applicable outcome facts**:
-Which optional fact groups the eventual Extraction run outcome may carry — the applicable conversion and GIF-routing facts — together with the GIF destination when routing applies. Document extraction reports it from Image write policy at the moment an Extraction run needs it. It excludes counts, terminal wording, and outcome classification. Cover intent is classification input rather than an applicable fact group: whether a run sought covers reaches the Extraction run outcome at the moment that outcome is classified, never through this value.
+Which optional fact groups the eventual Extraction run outcome may carry — the applicable conversion and GIF-routing facts — together with the GIF destination when routing applies. An Extraction run reads it directly from Image write policy when the run begins, rather than caching it in the Extraction run request or routing it through Document extraction. It excludes counts, terminal wording, and outcome classification. Cover intent is classification input rather than an applicable fact group: whether a run sought covers reaches the Extraction run outcome at the moment that outcome is classified, never through this value.
 _Avoid_: Conversion requested flag, run summary facts, presentation intent
 
 **Extraction run observation**:
@@ -37,7 +37,7 @@ The terminal result of Document extraction: either completed or failed with a do
 _Avoid_: Per-file result, extraction return value
 
 **Document extraction facts**:
-The opaque facts retained by a Document extraction outcome: the document's Emitted image tally and its ordered Document extraction warnings. What the document's output was for — covers only, included normal images, or nothing emitted — is read off its tally rather than carried beside it, so folding the facts of several documents cannot produce an Extraction run outcome with inconsistent totals or a classification that disagrees with them.
+The opaque facts produced by the Image write pipeline and retained unchanged by a Document extraction outcome: the document's Emitted image tally and its ordered Document extraction warnings. What the document's output was for — covers only, included normal images, or nothing emitted — is read off its tally rather than carried beside it; an Extraction run folds each document's Emitted image tally directly into its Extraction run outcome, so folding several documents cannot produce inconsistent totals or a classification that disagrees with them.
 _Avoid_: Image write result, extraction summary, raw counters
 
 **Document extraction warning**:

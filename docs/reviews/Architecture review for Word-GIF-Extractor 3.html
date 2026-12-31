@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<!-- saved from url=(0082)file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261231-050417.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Architecture review for Word-GIF-Extractor</title>
+    <script src="./Architecture review for Word-GIF-Extractor 3_files/saved_resource"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "neutral",
+        securityLevel: "loose",
+        flowchart: { curve: "basis", htmlLabels: true, nodeSpacing: 26, rankSpacing: 34 },
+      });
+    </script>
+    <style>
+      .seam-box {
+        border-style: dashed;
+      }
+      .seam-line {
+        stroke-dasharray: 5 4;
+      }
+      .leak-stroke {
+        stroke: #dc2626;
+      }
+      .deep-module {
+        background: linear-gradient(135deg, #0f172a, #1e293b);
+      }
+      .diagram-stage {
+        min-height: 320px;
+      }
+      .mermaid svg {
+        max-height: 290px;
+        width: 100%;
+        height: auto;
+      }
+    </style>
+  <style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.col-span-2{grid-column:span 2 / span 2}.mx-auto{margin-left:auto;margin-right:auto}.my-auto{margin-top:auto;margin-bottom:auto}.mb-1{margin-bottom:0.25rem}.mb-2{margin-bottom:0.5rem}.ml-2{margin-left:0.5rem}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.h-3{height:0.75rem}.h-8{height:2rem}.w-4{width:1rem}.w-5{width:1.25rem}.max-w-3xl{max-width:48rem}.max-w-5xl{max-width:64rem}.shrink-0{flex-shrink:0}.list-inside{list-style-position:inside}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-center{align-items:center}.items-baseline{align-items:baseline}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-x-6{column-gap:1.5rem}.gap-y-1{row-gap:0.25rem}.gap-y-2{row-gap:0.5rem}.space-y-0\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.125rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.125rem * var(--tw-space-y-reverse))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-10 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(2.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(2.5rem * var(--tw-space-y-reverse))}.space-y-12 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(3rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(3rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-sm{border-radius:0.125rem}.rounded-xl{border-radius:0.75rem}.rounded-b-lg{border-bottom-right-radius:0.5rem;border-bottom-left-radius:0.5rem}.rounded-r{border-top-right-radius:0.25rem;border-bottom-right-radius:0.25rem}.rounded-t-lg{border-top-left-radius:0.5rem;border-top-right-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-l-4{border-left-width:4px}.border-t{border-top-width:1px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-emerald-400{--tw-border-opacity:1;border-color:rgb(52 211 153 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-red-300{--tw-border-opacity:1;border-color:rgb(252 165 165 / var(--tw-border-opacity, 1))}.border-red-400{--tw-border-opacity:1;border-color:rgb(248 113 113 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-slate-400{--tw-border-opacity:1;border-color:rgb(148 163 184 / var(--tw-border-opacity, 1))}.border-slate-500{--tw-border-opacity:1;border-color:rgb(100 116 139 / var(--tw-border-opacity, 1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-900{--tw-border-opacity:1;border-color:rgb(15 23 42 / var(--tw-border-opacity, 1))}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-red-50{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-800\/70{background-color:rgb(30 41 59 / 0.7)}.bg-slate-900\/60{background-color:rgb(15 23 42 / 0.6)}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.p-2{padding:0.5rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.pb-2{padding-bottom:0.5rem}.pb-6{padding-bottom:1.5rem}.pl-3{padding-left:0.75rem}.pt-1\.5{padding-top:0.375rem}.pt-2{padding-top:0.5rem}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.font-sans{font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"}.font-serif{font-family:ui-serif, Georgia, Cambria, "Times New Roman", Times, serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.tracking-tight{letter-spacing:-0.025em}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-red-600{--tw-text-opacity:1;color:rgb(220 38 38 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-red-800{--tw-text-opacity:1;color:rgb(153 27 27 / var(--tw-text-opacity, 1))}.text-red-900{--tw-text-opacity:1;color:rgb(127 29 29 / var(--tw-text-opacity, 1))}.text-red-950{--tw-text-opacity:1;color:rgb(69 10 10 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-50{--tw-text-opacity:1;color:rgb(248 250 252 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-slate-950{--tw-text-opacity:1;color:rgb(2 6 23 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.decoration-emerald-400{-webkit-text-decoration-color:#34d399;text-decoration-color:#34d399}.underline-offset-4{text-underline-offset:4px}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.shadow{--tw-shadow:0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 1px 3px 0 var(--tw-shadow-color), 0 1px 2px -1px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.hover\:text-emerald-200:hover{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:p-8{padding:2rem}}</style></head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header -->
+      <header class="border-b border-slate-200 pb-6 space-y-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <h1 class="font-serif text-3xl font-semibold tracking-tight text-slate-950">
+            Word-GIF-Extractor
+          </h1>
+          <time datetime="2026-12-31" class="font-mono text-xs uppercase tracking-wider text-slate-500">
+            Architecture Review · 2026-12-31
+          </time>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600">
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-4 h-3 rounded-sm border border-slate-400 bg-white"></span>
+            module
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 border-t-2 border-dashed border-slate-400"></span>
+            seam
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <svg width="22" height="10" viewBox="0 0 22 10" class="shrink-0">
+              <line x1="1" y1="5" x2="16" y2="5" stroke="#dc2626" stroke-width="2"></line>
+              <polygon points="15,2 21,5 15,8" fill="#dc2626"></polygon>
+            </svg>
+            leakage
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-4 h-3 rounded-sm deep-module border border-slate-900"></span>
+            deep module
+          </span>
+        </div>
+      </header>
+
+      <!-- Candidates -->
+      <section id="candidates" class="space-y-10">
+        <!-- Candidate 1 -->
+        <article id="c1" class="rounded-xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-950">
+                1. Collapse shallow relays across Document extraction, Image write pipeline, and Extraction run observation
+              </h2>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                  Strong
+                </span>
+                <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 font-mono text-xs">
+                  in-process
+                </span>
+              </div>
+            </div>
+            <p class="font-mono text-sm text-slate-600">
+              src/document_extraction.rs · src/image_write_pipeline.rs · src/extraction_run.rs · src/extraction_run_observation.rs · src/extraction_run_presentation/tests.rs
+            </p>
+          </div>
+
+          <!-- Diagram 1: Mermaid flowcharts side by side -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-slate-500 mb-2">
+                Before · Pass-through relays &amp; duplicate facts
+              </div>
+              <pre class="mermaid" data-processed="true"><svg id="mermaid-1798722358302" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 600.3359375px;" viewBox="0 0 600.3359375 478" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1798722358302{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798722358302 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798722358302 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1798722358302 .error-icon{fill:#552222;}#mermaid-1798722358302 .error-text{fill:#552222;stroke:#552222;}#mermaid-1798722358302 .edge-thickness-normal{stroke-width:1px;}#mermaid-1798722358302 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1798722358302 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1798722358302 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1798722358302 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1798722358302 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1798722358302 .marker{fill:#666;stroke:#666;}#mermaid-1798722358302 .marker.cross{stroke:#666;}#mermaid-1798722358302 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1798722358302 p{margin:0;}#mermaid-1798722358302 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1798722358302 .cluster-label text{fill:#333;}#mermaid-1798722358302 .cluster-label span{color:#333;}#mermaid-1798722358302 .cluster-label span p{background-color:transparent;}#mermaid-1798722358302 .label text,#mermaid-1798722358302 span{fill:#000000;color:#000000;}#mermaid-1798722358302 .node rect,#mermaid-1798722358302 .node circle,#mermaid-1798722358302 .node ellipse,#mermaid-1798722358302 .node polygon,#mermaid-1798722358302 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1798722358302 .rough-node .label text,#mermaid-1798722358302 .node .label text,#mermaid-1798722358302 .image-shape .label,#mermaid-1798722358302 .icon-shape .label{text-anchor:middle;}#mermaid-1798722358302 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1798722358302 .rough-node .label,#mermaid-1798722358302 .node .label,#mermaid-1798722358302 .image-shape .label,#mermaid-1798722358302 .icon-shape .label{text-align:center;}#mermaid-1798722358302 .node.clickable{cursor:pointer;}#mermaid-1798722358302 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1798722358302 .arrowheadPath{fill:#333333;}#mermaid-1798722358302 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1798722358302 .flowchart-link{stroke:#666;fill:none;}#mermaid-1798722358302 .edgeLabel{background-color:white;text-align:center;}#mermaid-1798722358302 .edgeLabel p{background-color:white;}#mermaid-1798722358302 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358302 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1798722358302 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1798722358302 .cluster text{fill:#333;}#mermaid-1798722358302 .cluster span{color:#333;}#mermaid-1798722358302 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1798722358302 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1798722358302 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1798722358302 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1798722358302 rect.text{fill:none;stroke-width:0;}#mermaid-1798722358302 .icon-shape,#mermaid-1798722358302 .image-shape{background-color:white;text-align:center;}#mermaid-1798722358302 .icon-shape p,#mermaid-1798722358302 .image-shape p{background-color:white;padding:2px;}#mermaid-1798722358302 .icon-shape .label rect,#mermaid-1798722358302 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358302 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1798722358302 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1798722358302 .node .neo-node{stroke:#999;}#mermaid-1798722358302 [data-look="neo"].node rect,#mermaid-1798722358302 [data-look="neo"].cluster rect,#mermaid-1798722358302 [data-look="neo"].node polygon{stroke:url(#mermaid-1798722358302-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358302 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1798722358302 [data-look="neo"].node path{stroke:url(#mermaid-1798722358302-gradient);stroke-width:1px;}#mermaid-1798722358302 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358302 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1798722358302 [data-look="neo"].node circle{stroke:url(#mermaid-1798722358302-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358302 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1798722358302 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1798722358302-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358302 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1798722358302-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358302 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1798722358302 .shallow&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358302 .shallow span{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358302 .shallow tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1798722358302 .leak&gt;*{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1798722358302 .leak span{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1798722358302 .leak tspan{fill:rgb(153, 27, 27)!important;}</style><g><marker id="mermaid-1798722358302_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358302_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358302_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358302_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1798722358302_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358302_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358302_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358302_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358302_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358302_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358302_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1798722358302_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M383.487,62L396.124,66.833C408.762,71.667,434.037,81.333,446.675,90.333C459.313,99.333,459.313,107.667,459.313,111.833L459.313,116" id="mermaid-1798722358302-L_Run_Pipe_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Run_Pipe_0" data-points="W3sieCI6MzgzLjQ4Njg4NjE2MDcxNDMsInkiOjYyfSx7IngiOjQ1OS4zMTI1LCJ5Ijo5MX0seyJ4Ijo0NTkuMzEyNSwieSI6MTIwfV0=" data-look="classic" marker-end="url(#mermaid-1798722358302_flowchart-v2-pointEnd)"></path><path d="M384.771,174L365.905,180.833C347.04,187.667,309.309,201.333,276.334,214.719C243.359,228.105,215.141,241.21,201.032,247.763L186.922,254.315" id="mermaid-1798722358302-L_Pipe_Doc_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Pipe_Doc_0" data-points="W3sieCI6Mzg0Ljc3MDkwOTkyNjQ3MDYsInkiOjE3NH0seyJ4IjoyNzEuNTc4MTI1LCJ5IjoyMTV9LHsieCI6MTgzLjI5NDM0NzQyNjQ3MDU4LCJ5IjoyNTZ9XQ==" data-look="classic" marker-end="url(#mermaid-1798722358302_flowchart-v2-pointEnd)"></path><path d="M121.186,256L120.181,249.167C119.176,242.333,117.166,228.667,116.161,210.5C115.156,192.333,115.156,169.667,115.156,149C115.156,128.333,115.156,109.667,132.092,95.537C149.027,81.408,182.898,71.815,199.833,67.019L216.769,62.223" id="mermaid-1798722358302-L_Doc_Run_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;fill:none;;;stroke:#dc2626;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Doc_Run_0" data-points="W3sieCI6MTIxLjE4NTY2MTc2NDcwNTg4LCJ5IjoyNTZ9LHsieCI6MTE1LjE1NjI1LCJ5IjoyMTV9LHsieCI6MTE1LjE1NjI1LCJ5IjoxNDd9LHsieCI6MTE1LjE1NjI1LCJ5Ijo5MX0seyJ4IjoyMjAuNjE3MTg3NSwieSI6NjEuMTMyNTk1ODExOTMyMDR9XQ==" data-look="classic" marker-end="url(#mermaid-1798722358302_flowchart-v2-pointEnd__dc2626)"></path><path d="M475.716,174L479.867,180.833C484.019,187.667,492.322,201.333,496.473,214.333C500.625,227.333,500.625,239.667,500.625,245.833L500.625,252" id="mermaid-1798722358302-L_Pipe_Copy_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;fill:none;;;stroke:#dc2626;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Pipe_Copy_0" data-points="W3sieCI6NDc1LjcxNTk5MjY0NzA1ODg0LCJ5IjoxNzR9LHsieCI6NTAwLjYyNSwieSI6MjE1fSx7IngiOjUwMC42MjUsInkiOjI1Nn1d" data-look="classic" marker-end="url(#mermaid-1798722358302_flowchart-v2-pointEnd__dc2626)"></path><path d="M500.625,310L500.625,316.833C500.625,323.667,500.625,337.333,493.393,350.559C486.16,363.784,471.696,376.567,464.463,382.959L457.231,389.351" id="mermaid-1798722358302-L_Copy_Fold_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Copy_Fold_0" data-points="W3sieCI6NTAwLjYyNSwieSI6MzEwfSx7IngiOjUwMC42MjUsInkiOjM1MX0seyJ4Ijo0NTQuMjMzNzQwMjM0Mzc1LCJ5IjozOTJ9XQ==" data-look="classic" marker-end="url(#mermaid-1798722358302_flowchart-v2-pointEnd)"></path><path d="M319.586,310L319.586,316.833C319.586,323.667,319.586,337.333,326.818,350.559C334.051,363.784,348.515,376.567,355.748,382.959L362.98,389.351" id="mermaid-1798722358302-L_Tests_Fold_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;fill:none;;;stroke:#dc2626;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Tests_Fold_0" data-points="W3sieCI6MzE5LjU4NTkzNzUsInkiOjMxMH0seyJ4IjozMTkuNTg1OTM3NSwieSI6MzUxfSx7IngiOjM2NS45NzcxOTcyNjU2MjUsInkiOjM5Mn1d" data-look="classic" marker-end="url(#mermaid-1798722358302_flowchart-v2-pointEnd__dc2626)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(459.3125, 91)"><g class="label" data-id="L_Run_Pipe_0" transform="translate(-44.671875, -12)"><foreignobject width="89.34375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>wraps policy</p></span></div></foreignobject></g></g><g class="edgeLabel"><g class="label" data-id="L_Pipe_Doc_0" transform="translate(0, 0)"><foreignobject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(115.15625, 147)"><g class="label" data-id="L_Doc_Run_0" transform="translate(-73.1171875, -12)"><foreignobject width="146.234375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>policy forwarders x2</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(500.625, 215)"><g class="label" data-id="L_Pipe_Copy_0" transform="translate(-62.625, -24)"><foreignobject width="125.25" height="48"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>ImageWriteResult<br>{tally, warnings}</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(500.625, 351)"><g class="label" data-id="L_Copy_Fold_0" transform="translate(-91.7109375, -24)"><foreignobject width="183.421875" height="48"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>DocumentExtractionFacts<br>{tally, warnings}</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(319.5859375, 351)"><g class="label" data-id="L_Tests_Fold_0" transform="translate(-69.328125, -12)"><foreignobject width="138.65625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>fabricated(tally, [])</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default shallow " id="mermaid-1798722358302-flowchart-Run-0" data-look="classic" transform="translate(312.890625, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-92.2734375" y="-27" width="184.546875" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-62.2734375, -12)"><rect></rect><foreignobject width="124.546875" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>EXTRACTION RUN</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1798722358302-flowchart-Pipe-1" data-look="classic" transform="translate(459.3125, 147)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-110.8671875" y="-27" width="221.734375" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-80.8671875, -12)"><rect></rect><foreignobject width="161.734375" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>IMAGE WRITE PIPELINE</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1798722358302-flowchart-Doc-3" data-look="classic" transform="translate(125.15625, 283)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-117.15625" y="-27" width="234.3125" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-87.15625, -12)"><rect></rect><foreignobject width="174.3125" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>DOCUMENT EXTRACTION</p></span></div></foreignobject></g></g><g class="node default leak " id="mermaid-1798722358302-flowchart-Copy-7" data-look="classic" transform="translate(500.625, 283)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-85.015625" y="-27" width="170.03125" height="54"></rect><g class="label" style="color:#991b1b !important" transform="translate(-55.015625, -12)"><rect></rect><foreignobject width="110.03125" height="24"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>1:1 FIELD COPY</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1798722358302-flowchart-Fold-9" data-look="classic" transform="translate(410.10546875, 431)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-119.9140625" y="-39" width="239.828125" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-89.9140625, -24)"><rect></rect><foreignobject width="179.828125" height="48"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>OUTCOME ACCUMULATOR<br>reads tally only</p></span></div></foreignobject></g></g><g class="node default shallow " id="mermaid-1798722358302-flowchart-Tests-10" data-look="classic" transform="translate(319.5859375, 283)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-51.2734375" y="-27" width="102.546875" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-21.2734375, -12)"><rect></rect><foreignobject width="42.546875" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>TESTS</p></span></div></foreignobject></g></g></g></g><marker id="mermaid-1798722358302_flowchart-v2-pointEnd__dc2626" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;" stroke="#dc2626" fill="#dc2626"></path></marker></g><defs><filter id="mermaid-1798722358302-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1798722358302-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1798722358302-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-emerald-700 mb-2">
+                After · Direct policy &amp; single tally seam
+              </div>
+              <pre class="mermaid" data-processed="true"><svg id="mermaid-1798722358659" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 610.5390625px;" viewBox="0.7734375 0 610.5390625 230" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1798722358659{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798722358659 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798722358659 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1798722358659 .error-icon{fill:#552222;}#mermaid-1798722358659 .error-text{fill:#552222;stroke:#552222;}#mermaid-1798722358659 .edge-thickness-normal{stroke-width:1px;}#mermaid-1798722358659 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1798722358659 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1798722358659 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1798722358659 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1798722358659 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1798722358659 .marker{fill:#666;stroke:#666;}#mermaid-1798722358659 .marker.cross{stroke:#666;}#mermaid-1798722358659 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1798722358659 p{margin:0;}#mermaid-1798722358659 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1798722358659 .cluster-label text{fill:#333;}#mermaid-1798722358659 .cluster-label span{color:#333;}#mermaid-1798722358659 .cluster-label span p{background-color:transparent;}#mermaid-1798722358659 .label text,#mermaid-1798722358659 span{fill:#000000;color:#000000;}#mermaid-1798722358659 .node rect,#mermaid-1798722358659 .node circle,#mermaid-1798722358659 .node ellipse,#mermaid-1798722358659 .node polygon,#mermaid-1798722358659 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1798722358659 .rough-node .label text,#mermaid-1798722358659 .node .label text,#mermaid-1798722358659 .image-shape .label,#mermaid-1798722358659 .icon-shape .label{text-anchor:middle;}#mermaid-1798722358659 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1798722358659 .rough-node .label,#mermaid-1798722358659 .node .label,#mermaid-1798722358659 .image-shape .label,#mermaid-1798722358659 .icon-shape .label{text-align:center;}#mermaid-1798722358659 .node.clickable{cursor:pointer;}#mermaid-1798722358659 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1798722358659 .arrowheadPath{fill:#333333;}#mermaid-1798722358659 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1798722358659 .flowchart-link{stroke:#666;fill:none;}#mermaid-1798722358659 .edgeLabel{background-color:white;text-align:center;}#mermaid-1798722358659 .edgeLabel p{background-color:white;}#mermaid-1798722358659 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358659 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1798722358659 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1798722358659 .cluster text{fill:#333;}#mermaid-1798722358659 .cluster span{color:#333;}#mermaid-1798722358659 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1798722358659 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1798722358659 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1798722358659 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1798722358659 rect.text{fill:none;stroke-width:0;}#mermaid-1798722358659 .icon-shape,#mermaid-1798722358659 .image-shape{background-color:white;text-align:center;}#mermaid-1798722358659 .icon-shape p,#mermaid-1798722358659 .image-shape p{background-color:white;padding:2px;}#mermaid-1798722358659 .icon-shape .label rect,#mermaid-1798722358659 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358659 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1798722358659 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1798722358659 .node .neo-node{stroke:#999;}#mermaid-1798722358659 [data-look="neo"].node rect,#mermaid-1798722358659 [data-look="neo"].cluster rect,#mermaid-1798722358659 [data-look="neo"].node polygon{stroke:url(#mermaid-1798722358659-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358659 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1798722358659 [data-look="neo"].node path{stroke:url(#mermaid-1798722358659-gradient);stroke-width:1px;}#mermaid-1798722358659 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358659 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1798722358659 [data-look="neo"].node circle{stroke:url(#mermaid-1798722358659-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358659 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1798722358659 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1798722358659-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358659 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1798722358659-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358659 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1798722358659 .deep&gt;*{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:2px!important;color:rgb(248, 250, 252)!important;}#mermaid-1798722358659 .deep span{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:2px!important;color:rgb(248, 250, 252)!important;}#mermaid-1798722358659 .deep tspan{fill:rgb(248, 250, 252)!important;}#mermaid-1798722358659 .mod&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(100, 116, 139)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358659 .mod span{fill:rgb(255, 255, 255)!important;stroke:rgb(100, 116, 139)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358659 .mod tspan{fill:rgb(15, 23, 42)!important;}</style><g><marker id="mermaid-1798722358659_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358659_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358659_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358659_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1798722358659_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358659_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358659_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358659_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358659_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358659_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358659_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1798722358659_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M149.979,62L136.602,66.833C123.225,71.667,96.472,81.333,86.832,90.495C77.192,99.657,84.665,108.315,88.401,112.643L92.137,116.972" id="mermaid-1798722358659-L_Run_Doc_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Run_Doc_0" data-points="W3sieCI6MTQ5Ljk3ODUxNTYyNSwieSI6NjJ9LHsieCI6NjkuNzE4NzUsInkiOjkxfSx7IngiOjk0Ljc1MTA3NDIxODc1LCJ5IjoxMjB9XQ==" data-look="classic" marker-end="url(#mermaid-1798722358659_flowchart-v2-pointEnd)"></path><path d="M193.554,120L198.745,115.167C203.937,110.333,214.32,100.667,219.512,91.667C224.703,82.667,224.703,74.333,224.703,70.167L224.703,66" id="mermaid-1798722358659-L_Doc_Run_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Doc_Run_0" data-points="W3sieCI6MTkzLjU1MzYxMzI4MTI1LCJ5IjoxMjB9LHsieCI6MjI0LjcwMzEyNSwieSI6OTF9LHsieCI6MjI0LjcwMzEyNSwieSI6NjJ9XQ==" data-look="classic" marker-end="url(#mermaid-1798722358659_flowchart-v2-pointEnd)"></path><path d="M301.654,62L315.429,66.833C329.204,71.667,356.754,81.333,378.498,94.518C400.242,107.702,416.179,124.404,424.147,132.755L432.116,141.106" id="mermaid-1798722358659-L_Run_Fold_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Run_Fold_0" data-points="W3sieCI6MzAxLjY1Mzg3ODM0ODIxNDMsInkiOjYyfSx7IngiOjM4NC4zMDQ2ODc1LCJ5Ijo5MX0seyJ4Ijo0MzQuODc3MjQ2MDkzNzUsInkiOjE0NH1d" data-look="classic" marker-end="url(#mermaid-1798722358659_flowchart-v2-pointEnd)"></path><path d="M536.977,62L536.977,66.833C536.977,71.667,536.977,81.333,529.008,94.518C521.04,107.702,505.102,124.404,497.134,132.755L489.165,141.106" id="mermaid-1798722358659-L_Tests_Fold_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_Tests_Fold_0" data-points="W3sieCI6NTM2Ljk3NjU2MjUsInkiOjYyfSx7IngiOjUzNi45NzY1NjI1LCJ5Ijo5MX0seyJ4Ijo0ODYuNDA0MDAzOTA2MjUsInkiOjE0NH1d" data-look="classic" marker-end="url(#mermaid-1798722358659_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(91.8338, 83.00924)"><g class="label" data-id="L_Run_Doc_0" transform="translate(-61.71875, -12)"><foreignobject width="123.4375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>ImageWritePolicy</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(224.703125, 91)"><g class="label" data-id="L_Doc_Run_0" transform="translate(-73.265625, -12)"><foreignobject width="146.53125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>one {tally, warnings}</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(377.54196, 88.62714)"><g class="label" data-id="L_Run_Fold_0" transform="translate(-66.3359375, -12)"><foreignobject width="132.671875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>EmittedImageTally</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(536.9765625, 91)"><g class="label" data-id="L_Tests_Fold_0" transform="translate(-66.3359375, -12)"><foreignobject width="132.671875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>EmittedImageTally</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default mod " id="mermaid-1798722358659-flowchart-Run-0" data-look="classic" transform="translate(224.703125, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#64748b !important;stroke-width:1.5px !important" x="-92.2734375" y="-27" width="184.546875" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-62.2734375, -12)"><rect></rect><foreignobject width="124.546875" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>EXTRACTION RUN</p></span></div></foreignobject></g></g><g class="node default deep " id="mermaid-1798722358659-flowchart-Doc-1" data-look="classic" transform="translate(138.7734375, 171)"><rect class="basic label-container" style="fill:#0f172a !important;stroke:#0f172a !important;stroke-width:2px !important" x="-130" y="-51" width="260" height="102"></rect><g class="label" style="color:#f8fafc !important" transform="translate(-100, -36)"><rect></rect><foreignobject width="200" height="72"><div style="color: rgb(248, 250, 252) !important; display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#f8fafc !important" class="nodeLabel "><p>DOCUMENT EXTRACTION<br>builds ImageWritePipeline internally</p></span></div></foreignobject></g></g><g class="node default mod " id="mermaid-1798722358659-flowchart-Fold-5" data-look="classic" transform="translate(460.640625, 171)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#64748b !important;stroke-width:1.5px !important" x="-119.9140625" y="-27" width="239.828125" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-89.9140625, -12)"><rect></rect><foreignobject width="179.828125" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>OUTCOME ACCUMULATOR</p></span></div></foreignobject></g></g><g class="node default mod " id="mermaid-1798722358659-flowchart-Tests-6" data-look="classic" transform="translate(536.9765625, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#64748b !important;stroke-width:1.5px !important" x="-51.2734375" y="-27" width="102.546875" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-21.2734375, -12)"><rect></rect><foreignobject width="42.546875" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>TESTS</p></span></div></foreignobject></g></g></g></g></g><defs><filter id="mermaid-1798722358659-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1798722358659-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1798722358659-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Problem</dt>
+              <dd class="text-slate-800">
+                After ADR-0017 and ADR-0035 removed count and warning translation, <code>DocumentExtractionFacts</code> clones <code>ImageWriteResult</code> field for field, <code>ImageWritePipeline</code> forwards two policy queries solely for Document extraction, and outcome folding demands warnings it never reads.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Solution</dt>
+              <dd class="text-slate-800">
+                Pass <code>ImageWritePolicy</code> straight into Document extraction, delete <code>ImageWritePipeline</code>'s policy forwarders, unify the duplicate facts value, and fold <code>EmittedImageTally</code> directly into the outcome accumulator.
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <div class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-slate-800 list-disc list-inside">
+              <li>Locality: one <code>{tally, warnings}</code> value</li>
+              <li>Interface shrinks on <code>ImageWritePipeline</code></li>
+              <li>Leverage: callers pass <code>ImageWritePolicy</code> once</li>
+              <li>Tests fold <code>EmittedImageTally</code> without fabrication</li>
+            </ul>
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong class="font-semibold">ADR note:</strong> Amends binding ADR-0017 (folding <code>EmittedImageTally</code> directly); ADR-0018 deferred <code>DocumentExtraction</code> taking <code>ImageWritePolicy</code> and deleting pipeline forwarders as out of scope, while moving <code>ApplicableOutcomeFacts</code> would amend ADR-0018.
+          </div>
+        </article>
+
+        <!-- Candidate 2 -->
+        <article id="c2" class="rounded-xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-950">
+                2. Unify Document search surface traversal and Document discovery
+              </h2>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                  Strong
+                </span>
+                <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 font-mono text-xs">
+                  local-substitutable
+                </span>
+              </div>
+            </div>
+            <p class="font-mono text-sm text-slate-600">
+              src/document_search_surface.rs · src/document_selection/discovery.rs · src/test_support.rs
+            </p>
+          </div>
+
+          <!-- Diagram 2: Hand-built horizontal cross-section + SVG drift indicator -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-slate-500">
+                Before · Parallel flat &amp; recursive tracks
+              </div>
+              <div class="space-y-3 my-auto py-2">
+                <!-- Track A -->
+                <div class="rounded border border-slate-300 bg-white p-3 space-y-2">
+                  <div class="text-[11px] font-mono uppercase tracking-wider text-slate-500">Flat track</div>
+                  <div class="space-y-1.5">
+                    <div class="h-8 border-l-4 border-slate-400 bg-slate-50 px-2.5 flex items-center justify-between text-xs">
+                      <span class="font-mono">read_directory()</span>
+                      <span class="text-slate-500">seam method 1</span>
+                    </div>
+                    <div class="h-8 border-l-4 border-slate-400 bg-slate-50 px-2.5 flex items-center justify-between text-xs">
+                      <span class="font-mono">read_dir + manual 4-arm sort</span>
+                      <span class="text-slate-500">duplicates WalkDir</span>
+                    </div>
+                    <div class="h-8 border-l-4 border-slate-400 bg-slate-50 px-2.5 flex items-center justify-between text-xs">
+                      <span class="font-mono">discovery flat arm</span>
+                      <span class="text-slate-500">re-inspects entries</span>
+                    </div>
+                  </div>
+                </div>
+                <!-- Drift badge -->
+                <div class="flex items-center gap-2 rounded border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-800">
+                  <svg width="16" height="16" viewBox="0 0 16 16" class="shrink-0">
+                    <path d="M2 8h10M9 4l4 4-4 4" fill="none" stroke="#dc2626" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+                  </svg>
+                  <span><strong>Adapter drift:</strong> <code>unreadable_entries</code> wired in <code>read_directory</code>, ignored in <code>traverse</code></span>
+                </div>
+                <!-- Track B -->
+                <div class="rounded border border-slate-300 bg-white p-3 space-y-2">
+                  <div class="text-[11px] font-mono uppercase tracking-wider text-slate-500">Recursive track</div>
+                  <div class="space-y-1.5">
+                    <div class="h-8 border-l-4 border-slate-500 bg-slate-50 px-2.5 flex items-center justify-between text-xs">
+                      <span class="font-mono">traverse()</span>
+                      <span class="text-slate-500">seam method 2</span>
+                    </div>
+                    <div class="h-8 border-l-4 border-slate-500 bg-slate-50 px-2.5 flex items-center justify-between text-xs">
+                      <span class="font-mono">WalkDir::sort_by + discovery recursive arm</span>
+                      <span class="text-slate-500">re-inspects entries</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-emerald-700">
+                After · Single depth-bounded traversal seam
+              </div>
+              <div class="my-auto space-y-4 py-2">
+                <div class="rounded-lg border-2 border-dashed border-slate-400 bg-white p-3">
+                  <div class="text-[11px] font-mono uppercase tracking-wider text-slate-500 mb-1">
+                    Document search surface seam
+                  </div>
+                  <div class="font-mono text-xs text-slate-900">
+                    depth-bounded traversal (depth 1 ∨ unbounded)
+                  </div>
+                </div>
+
+                <div class="flex justify-center">
+                  <svg width="24" height="26" viewBox="0 0 24 26">
+                    <line x1="12" y1="0" x2="12" y2="19" stroke="#334155" stroke-width="2"></line>
+                    <polygon points="7,17 17,17 12,25" fill="#334155"></polygon>
+                  </svg>
+                </div>
+
+                <div class="deep-module rounded-lg p-5 text-slate-50 space-y-3 shadow">
+                  <div class="text-xs font-mono uppercase tracking-wider text-emerald-300">
+                    Deepened Document search surface &amp; Document discovery
+                  </div>
+                  <div class="space-y-2 text-xs text-slate-200">
+                    <div class="border-l-4 border-emerald-400 pl-3 py-1 bg-slate-800/70 rounded-r">
+                      One <code>WalkDir::sort_by</code> ordering for flat &amp; recursive
+                    </div>
+                    <div class="border-l-4 border-emerald-400 pl-3 py-1 bg-slate-800/70 rounded-r">
+                      One directory-walk implementation in Document discovery
+                    </div>
+                    <div class="border-l-4 border-emerald-400 pl-3 py-1 bg-slate-800/70 rounded-r">
+                      One failure model across real &amp; in-memory adapters
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Problem</dt>
+              <dd class="text-slate-800">
+                Document search surface splits flat listing from recursive traversal, duplicating file-name sorting, error-first ordering, and walk loops across three modules while <code>InMemorySearchSurface</code> already drifted by ignoring <code>unreadable_entries</code> during traversal.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Solution</dt>
+              <dd class="text-slate-800">
+                Replace <code>read_directory</code> with depth-bounded traversal on Document search surface so Document discovery runs one directory-walk implementation for both flat and recursive searches.
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <div class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-slate-800 list-disc list-inside">
+              <li>Locality: one sort and walk implementation</li>
+              <li>Seam shrinks by one surface method</li>
+              <li>Adapter drift vanishes in <code>InMemorySearchSurface</code></li>
+              <li>Strengthens ADR-0031 ordering by construction</li>
+            </ul>
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong class="font-semibold">ADR note:</strong> Expired ADR-0008 explicitly left this unification as its follow-up; strengthens binding ADR-0031 with no ADR conflict.
+          </div>
+        </article>
+
+        <!-- Candidate 3 -->
+        <article id="c3" class="rounded-xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-950">
+                3. Collapse the Image write pipeline's parallel per-image paths
+              </h2>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                  Strong
+                </span>
+                <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 font-mono text-xs">
+                  local-substitutable
+                </span>
+              </div>
+            </div>
+            <p class="font-mono text-sm text-slate-600">
+              src/image_write_pipeline.rs · src/image_write_pipeline/discovery.rs · src/image_write_pipeline/tests.rs
+            </p>
+          </div>
+
+          <!-- Diagram 3: Call-graph collapse (nested boxes) -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-slate-500">
+                Before · Split cover &amp; normal call trees
+              </div>
+              <div class="grid grid-cols-2 gap-2.5 my-auto py-2">
+                <div class="rounded border border-slate-300 bg-white p-2.5 space-y-1.5">
+                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Cover path</div>
+                  <div class="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px]">
+                    attempt_required_cover
+                  </div>
+                  <div class="ml-2 rounded border border-red-300 bg-red-50 px-2 py-1 font-mono text-[11px] text-red-900">
+                    discover_image <span class="text-[10px] text-red-600">(1 caller)</span>
+                  </div>
+                  <div class="ml-2 rounded border border-red-300 bg-red-50 px-2 py-1 font-mono text-[11px] text-red-900">
+                    prepare_image_for_write <span class="text-[10px] text-red-600">(1 caller)</span>
+                  </div>
+                  <div class="ml-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px]">
+                    emission.stage + finish
+                  </div>
+                </div>
+                <div class="rounded border border-slate-300 bg-white p-2.5 space-y-1.5">
+                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Normal path</div>
+                  <div class="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px]">
+                    ArchiveImageVisitor::visit
+                  </div>
+                  <div class="ml-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px]">
+                    identify_image
+                  </div>
+                  <div class="ml-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px]">
+                    plan_preparation
+                  </div>
+                  <div class="ml-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px]">
+                    stage_streamed / convert
+                  </div>
+                </div>
+                <div class="col-span-2 rounded border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-900 space-y-0.5">
+                  <div><strong>Unread status tags:</strong> <code>Completed</code>, <code>AcquisitionFailed</code>, <code>ExceededSizeLimit</code> collapsed identically by both callers.</div>
+                  <div><strong>Private tests:</strong> 7 tests hit <code>prepare_image_for_write</code> / <code>plan_preparation</code> directly.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-emerald-700">
+                After · Collapsed per-image implementation
+              </div>
+              <div class="my-auto py-2">
+                <div class="deep-module rounded-lg p-4 text-slate-50 space-y-3 shadow">
+                  <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                    <span class="text-xs font-mono uppercase tracking-wider text-emerald-300">
+                      Image write pipeline
+                    </span>
+                    <span class="text-[10px] font-mono text-slate-300">
+                      write_from · write_required_cover
+                    </span>
+                  </div>
+                  <div class="rounded border border-slate-700 bg-slate-900/60 p-3 space-y-1.5 text-slate-300">
+                    <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                      Shared internal per-source flow
+                    </div>
+                    <div class="font-mono text-xs text-slate-200">
+                      1. identify_image → Option&lt;PendingImage&gt; + warnings
+                    </div>
+                    <div class="font-mono text-xs text-slate-200">
+                      2. plan_preparation (purpose-free)
+                    </div>
+                    <div class="font-mono text-xs text-slate-200">
+                      3. stage_streamed (buffers 1st / lone cover) ∨ convert + stage
+                    </div>
+                    <div class="font-mono text-xs text-slate-400">
+                      4. record_normal_image ∨ record_cover at call site
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Problem</dt>
+              <dd class="text-slate-800">
+                Required covers and normal images walk two parallel implementations inside the Image write pipeline, keeping <code>discover_image</code>, <code>prepare_image_for_write</code>, three unread <code>ArchiveImageDiscoveryOutcome</code> variants, and private-helper tests alive for one caller.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Solution</dt>
+              <dd class="text-slate-800">
+                Route required covers through the same identify-plan-stage implementation normal images use (where Image file emission already buffers a lone image) and collapse unread discovery status variants into presence or absence beside warnings.
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <div class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-slate-800 list-disc list-inside">
+              <li>Locality: one per-image pipeline implementation</li>
+              <li>Delete two single-caller internal modules</li>
+              <li>Interface drops three unread status variants</li>
+              <li>Tests cross pipeline seam, not helpers</li>
+            </ul>
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong class="font-semibold">ADR note:</strong> ADR-0022 and ADR-0023 left unifying the two per-image paths out of scope; preserves ADR-0030 because <code>ImageFileEmission</code> buffers a lone cover automatically.
+          </div>
+        </article>
+
+        <!-- Candidate 4 -->
+        <article id="c4" class="rounded-xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-950">
+                4. Deepen Conversion policy and tighten its pre-decode seam
+              </h2>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                  Strong
+                </span>
+                <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 font-mono text-xs">
+                  in-process
+                </span>
+              </div>
+            </div>
+            <p class="font-mono text-sm text-slate-600">
+              src/conversion.rs · src/image_write_pipeline.rs · src/conversion/tests.rs
+            </p>
+          </div>
+
+          <!-- Diagram 4: Mass diagram (interface height vs implementation height) -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-slate-500">
+                Before · Wide leaky interface &amp; internal round-trip
+              </div>
+              <div class="my-auto py-2 flex flex-col gap-2">
+                <!-- Wide shallow interface -->
+                <div class="rounded-t-lg border-2 border-red-400 bg-red-50 p-3 space-y-1">
+                  <div class="flex justify-between items-center">
+                    <span class="text-[11px] font-mono uppercase tracking-wider text-red-800 font-semibold">
+                      Leaky interface
+                    </span>
+                    <span class="text-[10px] font-mono text-red-700">post-decode enum leaked</span>
+                  </div>
+                  <div class="text-xs text-red-950 font-mono">
+                    outcome_without_decoding() → Option&lt;ConversionOutcome&gt;
+                  </div>
+                  <div class="text-[11px] text-red-800">
+                    Forces impossible arm in <code>plan_preparation</code> &amp; duplicate call in <code>convert</code>.
+                  </div>
+                </div>
+                <!-- Split implementation -->
+                <div class="rounded-b-lg border border-slate-300 bg-white p-3 space-y-2">
+                  <div class="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+                    Fragmented implementation
+                  </div>
+                  <div class="flex items-center gap-2 text-xs font-mono">
+                    <span class="rounded bg-slate-100 px-2 py-1">ConversionMode</span>
+                    <svg width="24" height="12" viewBox="0 0 24 12" class="shrink-0">
+                      <line x1="1" y1="6" x2="18" y2="6" stroke="#dc2626" stroke-width="2"></line>
+                      <polygon points="17,2.5 23,6 17,9.5" fill="#dc2626"></polygon>
+                    </svg>
+                    <span class="rounded bg-red-50 border border-red-300 px-2 py-1 text-red-900">(CodecTarget, q, bool)</span>
+                  </div>
+                  <div class="text-[11px] text-red-700 border-t border-dashed border-red-300 pt-1.5">
+                    12 tests bypass <code>ConversionPolicy</code> to call private <code>convert_image()</code>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-emerald-700">
+                After · Short tight interface, tall deep implementation
+              </div>
+              <div class="my-auto py-2 flex flex-col">
+                <!-- Short tight interface -->
+                <div class="rounded-t-lg border-2 border-slate-900 bg-white px-4 py-2.5 flex items-center justify-between">
+                  <span class="text-[11px] font-mono uppercase tracking-wider text-slate-900 font-semibold">
+                    ConversionPolicy seam
+                  </span>
+                  <span class="text-[11px] font-mono text-emerald-700">
+                    tight pre-decode · convert
+                  </span>
+                </div>
+                <!-- Tall deep implementation -->
+                <div class="deep-module rounded-b-lg p-5 text-slate-50 space-y-2.5 shadow">
+                  <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-300">
+                    Deep implementation
+                  </div>
+                  <div class="text-xs text-slate-200">
+                    Validates request into <code>ConversionMode</code> once
+                  </div>
+                  <div class="text-xs text-slate-200">
+                    Dispatches JPEG / PNG / WebP codecs directly from <code>ConversionMode</code>
+                  </div>
+                  <div class="text-xs text-slate-200">
+                    Animated GIF check, alpha flattening, and encoding stay private
+                  </div>
+                  <div class="text-[11px] font-mono text-emerald-300 border-t border-slate-700 pt-2">
+                    Every test crosses ConversionPolicy's interface
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Problem</dt>
+              <dd class="text-slate-800">
+                <code>ConversionPolicy::outcome_without_decoding</code> leaks post-decode <code>ConversionOutcome</code> variants into the Image write pipeline, while <code>ConversionPolicy</code> unpacks its validated <code>ConversionMode</code> back into an unvalidated <code>CodecTarget</code> tuple solely for 12 tests bypassing its interface.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Solution</dt>
+              <dd class="text-slate-800">
+                Return a tight pre-decode outcome across the seam, dispatch codecs directly from <code>ConversionMode</code>, delete <code>CodecTarget</code> and <code>convert_image</code>, and test through Conversion policy's interface.
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <div class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-slate-800 list-disc list-inside">
+              <li>Interface eliminates impossible pipeline match arms</li>
+              <li>Locality: codec dispatch reads <code>ConversionMode</code></li>
+              <li>Delete shallow <code>CodecTarget</code> round-trip</li>
+              <li>Tests cross <code>ConversionPolicy</code> interface only</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Candidate 5 -->
+        <article id="c5" class="rounded-xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-950">
+                5. Consolidate EPUB Document extraction and prune overlapping disk tests
+              </h2>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-amber-100 text-amber-800 px-3 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                  Worth exploring
+                </span>
+                <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 font-mono text-xs">
+                  local-substitutable
+                </span>
+              </div>
+            </div>
+            <p class="font-mono text-sm text-slate-600">
+              src/document_extraction/epub.rs · src/document_extraction/epub/cover_extraction.rs · src/document_extraction/epub/normal_images.rs · src/document_extraction/{tests.rs,epub/tests.rs,epub/cover_extraction/tests.rs}
+            </p>
+          </div>
+
+          <!-- Diagram 5: Hand-built module & test-surface comparison -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-slate-500">
+                Before · 3 thin modules + 3 overlapping disk suites
+              </div>
+              <div class="my-auto py-2 space-y-3">
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="rounded border border-slate-300 bg-white p-2 text-center">
+                    <div class="font-mono text-[11px] font-semibold">epub.rs</div>
+                    <div class="text-[10px] text-slate-500">73 lines</div>
+                  </div>
+                  <div class="rounded border border-slate-300 bg-white p-2 text-center">
+                    <div class="font-mono text-[11px] font-semibold">cover_extraction</div>
+                    <div class="text-[10px] text-slate-500">118 lines</div>
+                  </div>
+                  <div class="rounded border border-red-300 bg-red-50 p-2 text-center">
+                    <div class="font-mono text-[11px] font-semibold text-red-900">normal_images</div>
+                    <div class="text-[10px] text-red-700">~33 LOC, 0 tests</div>
+                  </div>
+                </div>
+                <div class="rounded border border-slate-400 bg-slate-100 px-3 py-1.5 flex items-center justify-between text-xs font-mono">
+                  <span>resource_archive.rs</span>
+                  <span class="text-slate-600">408 lines (deep)</span>
+                </div>
+                <div class="rounded border border-red-200 bg-red-50 p-2.5 space-y-1 text-[11px] text-red-900">
+                  <div class="font-mono uppercase tracking-wider text-[10px] text-red-700">
+                    Duplicated temp-EPUB disk suites (2,777 test lines)
+                  </div>
+                  <div>• <code>document_extraction/tests.rs</code> (hand-over, fallback, conversion)</div>
+                  <div>• <code>epub/tests.rs</code> (aliasing, resolution, sort order)</div>
+                  <div>• <code>cover_extraction/tests.rs</code> (same cases + disk fixtures)</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-emerald-700">
+                After · Two deep modules, one test surface per seam
+              </div>
+              <div class="my-auto py-2 space-y-3">
+                <div class="grid grid-cols-2 gap-3">
+                  <div class="deep-module rounded-lg p-3.5 text-slate-50 space-y-1.5 shadow">
+                    <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-300">
+                      epub.rs
+                    </div>
+                    <div class="text-xs text-slate-200">
+                      Declarations, EPUB cover extraction, fallback &amp; normal traversal (~220L)
+                    </div>
+                  </div>
+                  <div class="deep-module rounded-lg p-3.5 text-slate-50 space-y-1.5 shadow">
+                    <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-300">
+                      resource_archive.rs
+                    </div>
+                    <div class="text-xs text-slate-200">
+                      ZIP custody, path resolution, identity &amp; session brand (408L)
+                    </div>
+                  </div>
+                </div>
+                <div class="rounded border border-dashed border-slate-400 bg-white p-3 space-y-1 text-xs text-slate-700">
+                  <div class="font-mono uppercase tracking-wider text-[10px] text-slate-500">
+                    Replace, don't duplicate
+                  </div>
+                  <div>• <code>resource_archive</code> seam pins resolution, ordering &amp; identity</div>
+                  <div>• <code>epub</code> / <code>DocumentExtraction</code> seam pins cover hand-over &amp; fallback</div>
+                  <div>• Delete redundant middle-seam temp-EPUB disk fixtures</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Problem</dt>
+              <dd class="text-slate-800">
+                Understanding EPUB extraction bounces across three thin modules totaling ~120 lines of code, while three test suites duplicate the same cover hand-over, aliasing, and resolution scenarios by writing temporary EPUBs to disk.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Solution</dt>
+              <dd class="text-slate-800">
+                Fold EPUB cover extraction and normal-image traversal into <code>epub.rs</code> beside <code>EpubResourceArchive</code>, and designate one authoritative test surface per seam.
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <div class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-slate-800 list-disc list-inside">
+              <li>Locality: EPUB policy in one module</li>
+              <li>Delete shallow <code>normal_images</code> sibling module</li>
+              <li>Replace overlapping disk tests at seams</li>
+              <li>Fewer temp-EPUB fixtures to maintain</li>
+            </ul>
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong class="font-semibold">ADR note:</strong> Contradicts binding ADR-0021's internal file split (<code>normal_images.rs</code> beside <code>cover_extraction.rs</code>), worth reopening for locality; pruning overlapping EPUB disk tests is the follow-up ADR-0021 explicitly deferred.
+          </div>
+        </article>
+
+        <!-- Candidate 6 -->
+        <article id="c6" class="rounded-xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm space-y-6">
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="font-serif text-2xl font-semibold text-slate-950">
+                6. Align Extraction run intake's test surface and close the <code>--gif-output</code> gap
+              </h2>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-amber-100 text-amber-800 px-3 py-0.5 text-xs font-semibold tracking-wide uppercase">
+                  Worth exploring
+                </span>
+                <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 font-mono text-xs">
+                  in-process
+                </span>
+              </div>
+            </div>
+            <p class="font-mono text-sm text-slate-600">
+              src/extraction_run_intake/tests.rs · tests/
+            </p>
+          </div>
+
+          <!-- Diagram 6: Mermaid test-surface & end-to-end wiring diagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-slate-500 mb-2">
+                Before · Tests bypass intake &amp; miss end-to-end GIF routing
+              </div>
+              <pre class="mermaid" data-processed="true"><svg id="mermaid-1798722358714" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 483.6953125px;" viewBox="0 0 483.6953125 318" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1798722358714{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798722358714 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798722358714 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1798722358714 .error-icon{fill:#552222;}#mermaid-1798722358714 .error-text{fill:#552222;stroke:#552222;}#mermaid-1798722358714 .edge-thickness-normal{stroke-width:1px;}#mermaid-1798722358714 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1798722358714 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1798722358714 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1798722358714 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1798722358714 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1798722358714 .marker{fill:#666;stroke:#666;}#mermaid-1798722358714 .marker.cross{stroke:#666;}#mermaid-1798722358714 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1798722358714 p{margin:0;}#mermaid-1798722358714 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1798722358714 .cluster-label text{fill:#333;}#mermaid-1798722358714 .cluster-label span{color:#333;}#mermaid-1798722358714 .cluster-label span p{background-color:transparent;}#mermaid-1798722358714 .label text,#mermaid-1798722358714 span{fill:#000000;color:#000000;}#mermaid-1798722358714 .node rect,#mermaid-1798722358714 .node circle,#mermaid-1798722358714 .node ellipse,#mermaid-1798722358714 .node polygon,#mermaid-1798722358714 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1798722358714 .rough-node .label text,#mermaid-1798722358714 .node .label text,#mermaid-1798722358714 .image-shape .label,#mermaid-1798722358714 .icon-shape .label{text-anchor:middle;}#mermaid-1798722358714 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1798722358714 .rough-node .label,#mermaid-1798722358714 .node .label,#mermaid-1798722358714 .image-shape .label,#mermaid-1798722358714 .icon-shape .label{text-align:center;}#mermaid-1798722358714 .node.clickable{cursor:pointer;}#mermaid-1798722358714 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1798722358714 .arrowheadPath{fill:#333333;}#mermaid-1798722358714 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1798722358714 .flowchart-link{stroke:#666;fill:none;}#mermaid-1798722358714 .edgeLabel{background-color:white;text-align:center;}#mermaid-1798722358714 .edgeLabel p{background-color:white;}#mermaid-1798722358714 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358714 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1798722358714 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1798722358714 .cluster text{fill:#333;}#mermaid-1798722358714 .cluster span{color:#333;}#mermaid-1798722358714 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1798722358714 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1798722358714 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1798722358714 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1798722358714 rect.text{fill:none;stroke-width:0;}#mermaid-1798722358714 .icon-shape,#mermaid-1798722358714 .image-shape{background-color:white;text-align:center;}#mermaid-1798722358714 .icon-shape p,#mermaid-1798722358714 .image-shape p{background-color:white;padding:2px;}#mermaid-1798722358714 .icon-shape .label rect,#mermaid-1798722358714 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358714 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1798722358714 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1798722358714 .node .neo-node{stroke:#999;}#mermaid-1798722358714 [data-look="neo"].node rect,#mermaid-1798722358714 [data-look="neo"].cluster rect,#mermaid-1798722358714 [data-look="neo"].node polygon{stroke:url(#mermaid-1798722358714-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358714 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1798722358714 [data-look="neo"].node path{stroke:url(#mermaid-1798722358714-gradient);stroke-width:1px;}#mermaid-1798722358714 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358714 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1798722358714 [data-look="neo"].node circle{stroke:url(#mermaid-1798722358714-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358714 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1798722358714 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1798722358714-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358714 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1798722358714-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358714 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1798722358714 .mod&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358714 .mod span{fill:rgb(255, 255, 255)!important;stroke:rgb(148, 163, 184)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358714 .mod tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1798722358714 .leak&gt;*{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1798722358714 .leak span{fill:rgb(254, 242, 242)!important;stroke:rgb(220, 38, 38)!important;stroke-width:2px!important;color:rgb(153, 27, 27)!important;}#mermaid-1798722358714 .leak tspan{fill:rgb(153, 27, 27)!important;}</style><g><marker id="mermaid-1798722358714_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358714_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358714_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358714_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1798722358714_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358714_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358714_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358714_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358714_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358714_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358714_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1798722358714_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M100.008,62L100.008,66.833C100.008,71.667,100.008,81.333,100.008,92.333C100.008,103.333,100.008,115.667,100.008,121.833L100.008,128" id="mermaid-1798722358714-L_T1_Args_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;fill:none;;;stroke:#dc2626;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_T1_Args_0" data-points="W3sieCI6MTAwLjAwNzgxMjUsInkiOjYyfSx7IngiOjEwMC4wMDc4MTI1LCJ5Ijo5MX0seyJ4IjoxMDAuMDA3ODEyNSwieSI6MTMyfV0=" data-look="classic" marker-end="url(#mermaid-1798722358714_flowchart-v2-pointEnd__dc2626)"></path><path d="M345.695,62L345.695,66.833C345.695,71.667,345.695,81.333,345.695,90.333C345.695,99.333,345.695,107.667,345.695,111.833L345.695,116" id="mermaid-1798722358714-L_T2_Hops_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T2_Hops_0" data-points="W3sieCI6MzQ1LjY5NTMxMjUsInkiOjYyfSx7IngiOjM0NS42OTUzMTI1LCJ5Ijo5MX0seyJ4IjozNDUuNjk1MzEyNSwieSI6MTIwfV0=" data-look="classic" marker-end="url(#mermaid-1798722358714_flowchart-v2-pointEnd)"></path><path d="M345.695,198L345.695,202.833C345.695,207.667,345.695,217.333,345.695,226.333C345.695,235.333,345.695,243.667,345.695,247.833L345.695,252" id="mermaid-1798722358714-L_Hops_Gap_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke:#dc2626;stroke-width:2px;fill:none;;;stroke:#dc2626;stroke-width:2px;fill:none" data-edge="true" data-et="edge" data-id="L_Hops_Gap_0" data-points="W3sieCI6MzQ1LjY5NTMxMjUsInkiOjE5OH0seyJ4IjozNDUuNjk1MzEyNSwieSI6MjI3fSx7IngiOjM0NS42OTUzMTI1LCJ5IjoyNTZ9XQ==" data-look="classic" marker-end="url(#mermaid-1798722358714_flowchart-v2-pointEnd__dc2626)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(100.0078125, 91)"><g class="label" data-id="L_T1_Args_0" transform="translate(-83.1640625, -12)"><foreignobject width="166.328125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>read private Args fields</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(345.6953125, 91)"><g class="label" data-id="L_T2_Hops_0" transform="translate(-61.2578125, -12)"><foreignobject width="122.515625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>fabricated seams</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(345.6953125, 227)"><g class="label" data-id="L_Hops_Gap_0" transform="translate(-63.828125, -12)"><foreignobject width="127.65625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>0 end-to-end runs</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default mod " id="mermaid-1798722358714-flowchart-T1-0" data-look="classic" transform="translate(100.0078125, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-92.0078125" y="-27" width="184.015625" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-62.0078125, -12)"><rect></rect><foreignobject width="124.015625" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>16 LEGACY TESTS</p></span></div></foreignobject></g></g><g class="node default leak " id="mermaid-1798722358714-flowchart-Args-1" data-look="classic" transform="translate(100.0078125, 159)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-89.6875" y="-27" width="179.375" height="54"></rect><g class="label" style="color:#991b1b !important" transform="translate(-59.6875, -12)"><rect></rect><foreignobject width="119.375" height="24"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>ARGS INTERNALS</p></span></div></foreignobject></g></g><g class="node default mod " id="mermaid-1798722358714-flowchart-T2-2" data-look="classic" transform="translate(345.6953125, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-84.8203125" y="-27" width="169.640625" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-54.8203125, -12)"><rect></rect><foreignobject width="109.640625" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>PER-HOP TESTS</p></span></div></foreignobject></g></g><g class="node default mod " id="mermaid-1798722358714-flowchart-Hops-3" data-look="classic" transform="translate(345.6953125, 159)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#94a3b8 !important;stroke-width:1.5px !important" x="-130" y="-39" width="260" height="78"></rect><g class="label" style="color:#0f172a !important" transform="translate(-100, -24)"><rect></rect><foreignobject width="200" height="48"><div style="color: rgb(15, 23, 42) !important; display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>INTAKE / DOC / RUN / PRESENTATION</p></span></div></foreignobject></g></g><g class="node default leak " id="mermaid-1798722358714-flowchart-Gap-5" data-look="classic" transform="translate(345.6953125, 283)"><rect class="basic label-container" style="fill:#fef2f2 !important;stroke:#dc2626 !important;stroke-width:2px !important" x="-112.578125" y="-27" width="225.15625" height="54"></rect><g class="label" style="color:#991b1b !important" transform="translate(-82.578125, -12)"><rect></rect><foreignobject width="165.15625" height="24"><div style="color: rgb(153, 27, 27) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#991b1b !important" class="nodeLabel "><p>--gif-output VIA run_cli</p></span></div></foreignobject></g></g></g></g><marker id="mermaid-1798722358714_flowchart-v2-pointEnd__dc2626" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;" stroke="#dc2626" fill="#dc2626"></path></marker></g><defs><filter id="mermaid-1798722358714-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1798722358714-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1798722358714-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 flex flex-col justify-between diagram-stage">
+              <div class="text-xs font-mono uppercase tracking-wider text-emerald-700 mb-2">
+                After · Interface is the test surface
+              </div>
+              <pre class="mermaid" data-processed="true"><svg id="mermaid-1798722358750" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 528.375px;" viewBox="0 0 528.375 206" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#mermaid-1798722358750{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798722358750 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798722358750 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#mermaid-1798722358750 .error-icon{fill:#552222;}#mermaid-1798722358750 .error-text{fill:#552222;stroke:#552222;}#mermaid-1798722358750 .edge-thickness-normal{stroke-width:1px;}#mermaid-1798722358750 .edge-thickness-thick{stroke-width:3.5px;}#mermaid-1798722358750 .edge-pattern-solid{stroke-dasharray:0;}#mermaid-1798722358750 .edge-thickness-invisible{stroke-width:0;fill:none;}#mermaid-1798722358750 .edge-pattern-dashed{stroke-dasharray:3;}#mermaid-1798722358750 .edge-pattern-dotted{stroke-dasharray:2;}#mermaid-1798722358750 .marker{fill:#666;stroke:#666;}#mermaid-1798722358750 .marker.cross{stroke:#666;}#mermaid-1798722358750 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#mermaid-1798722358750 p{margin:0;}#mermaid-1798722358750 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#mermaid-1798722358750 .cluster-label text{fill:#333;}#mermaid-1798722358750 .cluster-label span{color:#333;}#mermaid-1798722358750 .cluster-label span p{background-color:transparent;}#mermaid-1798722358750 .label text,#mermaid-1798722358750 span{fill:#000000;color:#000000;}#mermaid-1798722358750 .node rect,#mermaid-1798722358750 .node circle,#mermaid-1798722358750 .node ellipse,#mermaid-1798722358750 .node polygon,#mermaid-1798722358750 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#mermaid-1798722358750 .rough-node .label text,#mermaid-1798722358750 .node .label text,#mermaid-1798722358750 .image-shape .label,#mermaid-1798722358750 .icon-shape .label{text-anchor:middle;}#mermaid-1798722358750 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#mermaid-1798722358750 .rough-node .label,#mermaid-1798722358750 .node .label,#mermaid-1798722358750 .image-shape .label,#mermaid-1798722358750 .icon-shape .label{text-align:center;}#mermaid-1798722358750 .node.clickable{cursor:pointer;}#mermaid-1798722358750 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#mermaid-1798722358750 .arrowheadPath{fill:#333333;}#mermaid-1798722358750 .edgePaths .path{stroke:#666;stroke-width:1px;}#mermaid-1798722358750 .flowchart-link{stroke:#666;fill:none;}#mermaid-1798722358750 .edgeLabel{background-color:white;text-align:center;}#mermaid-1798722358750 .edgeLabel p{background-color:white;}#mermaid-1798722358750 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358750 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#mermaid-1798722358750 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#mermaid-1798722358750 .cluster text{fill:#333;}#mermaid-1798722358750 .cluster span{color:#333;}#mermaid-1798722358750 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#mermaid-1798722358750 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#mermaid-1798722358750 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#mermaid-1798722358750 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#mermaid-1798722358750 rect.text{fill:none;stroke-width:0;}#mermaid-1798722358750 .icon-shape,#mermaid-1798722358750 .image-shape{background-color:white;text-align:center;}#mermaid-1798722358750 .icon-shape p,#mermaid-1798722358750 .image-shape p{background-color:white;padding:2px;}#mermaid-1798722358750 .icon-shape .label rect,#mermaid-1798722358750 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#mermaid-1798722358750 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#mermaid-1798722358750 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#mermaid-1798722358750 .node .neo-node{stroke:#999;}#mermaid-1798722358750 [data-look="neo"].node rect,#mermaid-1798722358750 [data-look="neo"].cluster rect,#mermaid-1798722358750 [data-look="neo"].node polygon{stroke:url(#mermaid-1798722358750-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358750 [data-look="neo"].swimlane.cluster rect{filter:none;}#mermaid-1798722358750 [data-look="neo"].node path{stroke:url(#mermaid-1798722358750-gradient);stroke-width:1px;}#mermaid-1798722358750 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358750 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#mermaid-1798722358750 [data-look="neo"].node circle{stroke:url(#mermaid-1798722358750-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358750 [data-look="neo"].node circle .state-start{fill:#000000;}#mermaid-1798722358750 [data-look="neo"].icon-shape .icon{fill:url(#mermaid-1798722358750-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358750 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#mermaid-1798722358750-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#mermaid-1798722358750 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}#mermaid-1798722358750 .mod&gt;*{fill:rgb(255, 255, 255)!important;stroke:rgb(100, 116, 139)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358750 .mod span{fill:rgb(255, 255, 255)!important;stroke:rgb(100, 116, 139)!important;stroke-width:1.5px!important;color:rgb(15, 23, 42)!important;}#mermaid-1798722358750 .mod tspan{fill:rgb(15, 23, 42)!important;}#mermaid-1798722358750 .deep&gt;*{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:2px!important;color:rgb(248, 250, 252)!important;}#mermaid-1798722358750 .deep span{fill:rgb(15, 23, 42)!important;stroke:rgb(15, 23, 42)!important;stroke-width:2px!important;color:rgb(248, 250, 252)!important;}#mermaid-1798722358750 .deep tspan{fill:rgb(248, 250, 252)!important;}</style><g><marker id="mermaid-1798722358750_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358750_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358750_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358750_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="mermaid-1798722358750_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358750_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358750_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358750_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="mermaid-1798722358750_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358750_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="mermaid-1798722358750_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="mermaid-1798722358750_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M127.492,62L127.492,66.833C127.492,71.667,127.492,81.333,127.492,92.333C127.492,103.333,127.492,115.667,127.492,121.833L127.492,128" id="mermaid-1798722358750-L_T1_Intake_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T1_Intake_0" data-points="W3sieCI6MTI3LjQ5MjE4NzUsInkiOjYyfSx7IngiOjEyNy40OTIxODc1LCJ5Ijo5MX0seyJ4IjoxMjcuNDkyMTg3NSwieSI6MTMyfV0=" data-look="classic" marker-end="url(#mermaid-1798722358750_flowchart-v2-pointEnd)"></path><path d="M396.68,62L396.68,66.833C396.68,71.667,396.68,81.333,396.68,90.333C396.68,99.333,396.68,107.667,396.68,111.833L396.68,116" id="mermaid-1798722358750-L_T2_Cli_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_T2_Cli_0" data-points="W3sieCI6Mzk2LjY3OTY4NzUsInkiOjYyfSx7IngiOjM5Ni42Nzk2ODc1LCJ5Ijo5MX0seyJ4IjozOTYuNjc5Njg3NSwieSI6MTIwfV0=" data-look="classic" marker-end="url(#mermaid-1798722358750_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(127.4921875, 91)"><g class="label" data-id="L_T1_Intake_0" transform="translate(-52.1640625, -12)"><foreignobject width="104.328125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>Args + prepare</p></span></div></foreignobject></g></g><g class="edgeLabel" transform="translate(396.6796875, 91)"><g class="label" data-id="L_T2_Cli_0" transform="translate(-41.90625, -12)"><foreignobject width="83.8125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>--gif-output</p></span></div></foreignobject></g></g></g><g class="nodes"><g class="node default mod " id="mermaid-1798722358750-flowchart-T1-0" data-look="classic" transform="translate(127.4921875, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#64748b !important;stroke-width:1.5px !important" x="-78.34375" y="-27" width="156.6875" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-48.34375, -12)"><rect></rect><foreignobject width="96.6875" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>INTAKE TESTS</p></span></div></foreignobject></g></g><g class="node default deep " id="mermaid-1798722358750-flowchart-Intake-1" data-look="classic" transform="translate(127.4921875, 159)"><rect class="basic label-container" style="fill:#0f172a !important;stroke:#0f172a !important;stroke-width:2px !important" x="-119.4921875" y="-27" width="238.984375" height="54"></rect><g class="label" style="color:#f8fafc !important" transform="translate(-89.4921875, -12)"><rect></rect><foreignobject width="178.984375" height="24"><div style="color: rgb(248, 250, 252) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#f8fafc !important" class="nodeLabel "><p>EXTRACTION RUN INTAKE</p></span></div></foreignobject></g></g><g class="node default mod " id="mermaid-1798722358750-flowchart-T2-2" data-look="classic" transform="translate(396.6796875, 35)"><rect class="basic label-container" style="fill:#ffffff !important;stroke:#64748b !important;stroke-width:1.5px !important" x="-110.796875" y="-27" width="221.59375" height="54"></rect><g class="label" style="color:#0f172a !important" transform="translate(-80.796875, -12)"><rect></rect><foreignobject width="161.59375" height="24"><div style="color: rgb(15, 23, 42) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#0f172a !important" class="nodeLabel "><p>CLI INTEGRATION TEST</p></span></div></foreignobject></g></g><g class="node default deep " id="mermaid-1798722358750-flowchart-Cli-3" data-look="classic" transform="translate(396.6796875, 159)"><rect class="basic label-container" style="fill:#0f172a !important;stroke:#0f172a !important;stroke-width:2px !important" x="-123.6953125" y="-39" width="247.390625" height="78"></rect><g class="label" style="color:#f8fafc !important" transform="translate(-93.6953125, -24)"><rect></rect><foreignobject width="187.390625" height="48"><div style="color: rgb(248, 250, 252) !important; display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;" xmlns="http://www.w3.org/1999/xhtml"><span style="color:#f8fafc !important" class="nodeLabel "><p>run_cli SEAM<br>files + ordinals + summary</p></span></div></foreignobject></g></g></g></g></g><defs><filter id="mermaid-1798722358750-drop-shadow" height="130%" width="130%"><fedropshadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><defs><filter id="mermaid-1798722358750-drop-shadow-small" height="150%" width="150%"><fedropshadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></fedropshadow></filter></defs><lineargradient id="mermaid-1798722358750-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></lineargradient></svg></pre>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Problem</dt>
+              <dd class="text-slate-800">
+                Sixteen tests in Extraction run intake assert on private <code>Args</code> fields past the <code>prepare</code> interface, while <code>--gif-output</code> is verified only per hop through fabricated seams with zero end-to-end coverage.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-1">Solution</dt>
+              <dd class="text-slate-800">
+                Move any non-duplicate parse assertions onto <code>prepare</code>, delete the private-field tests, and add an integration test driving <code>--gif-output</code> across <code>run_cli</code>.
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <div class="font-mono text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-slate-800 list-disc list-inside">
+              <li>Interface is the intake test surface</li>
+              <li>Delete 16 internal-field intake tests</li>
+              <li>Leverage: one test verifies real wiring</li>
+              <li>Closes ADR-0018's <code>--gif-output</code> gap</li>
+            </ul>
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <strong class="font-semibold">ADR note:</strong> Directly closes the end-to-end <code>--gif-output</code> gap noted as out of scope in binding ADR-0018; aligns with ADR-0003's four-item external seam.
+          </div>
+        </article>
+      </section>
+
+      <!-- Top Recommendation -->
+      <section id="top-recommendation">
+        <div class="deep-module rounded-xl p-8 text-slate-50 shadow-md space-y-3">
+          <div class="font-mono text-xs uppercase tracking-wider text-emerald-300">
+            Top recommendation
+          </div>
+          <h2 class="font-serif text-3xl font-semibold">
+            <a href="file:///C:/Users/evild/AppData/Local/Temp/architecture-review-20261231-050417.html#c1" class="underline decoration-emerald-400 underline-offset-4 hover:text-emerald-200">
+              1. Collapse shallow relays across Document extraction, Image write pipeline, and Extraction run observation
+            </a>
+          </h2>
+          <p class="text-sm text-slate-200 max-w-3xl leading-relaxed">
+            It lands in the repository's hottest recent corridor — right after PR #128 (ADR-0035) stripped the last translation logic out of <code>DocumentExtractionFacts</code> — deleting a 1:1 duplicate struct, two policy forwarders, repeated pipeline construction, and dummy-warning fabrication across the observation and presentation suites in one clean, in-process deepening.
+          </p>
+        </div>
+      </section>
+    </main>
+  
+
+<div class="mermaidTooltip" style="opacity: 0; position: absolute; text-align: center; max-width: 200px; padding: 2px; font-size: 12px; background: rgb(255, 255, 222); border: 1px solid rgb(51, 51, 51); border-radius: 2px; pointer-events: none; z-index: 100;"></div></body></html>
