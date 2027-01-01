@@ -9,8 +9,8 @@ use crate::epub_declarations::EpubFileDeclarations;
 use crate::image_format::ImageFormat;
 use crate::image_write_pipeline::ImageWritePolicy;
 use crate::test_support::{
-    SilentExtractionRunObserver, file_names_in, temp_test_dir, write_docx, write_epub_fixture,
-    write_epub_image, write_epub_with_resources,
+    SilentExtractionRunObserver, file_names_in, policy_accepting, temp_test_dir, write_docx,
+    write_epub_fixture, write_epub_image, write_epub_with_resources,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -24,11 +24,6 @@ fn conversion_policy(target: ConversionTarget) -> ConversionPolicy {
         lossless: false,
     })
     .expect("test conversion policy should be valid")
-}
-
-/// Builds an Image write policy that accepts `formats` and does nothing else.
-fn policy_accepting(formats: impl IntoIterator<Item = ImageFormat>) -> ImageWritePolicy {
-    ImageWritePolicy::new(formats.into_iter().collect(), None, None)
 }
 
 /// Returns the document's normal-image and cover totals, which together say what its output was for.

@@ -55,6 +55,43 @@ fn assert_single_terminal_observation(
     );
 }
 
+/// Runs `run` against a two-image DOCX (`photo.png` and `clip.gif`) inside
+/// `temp_dir` with `extra_args` appended to the CLI flags, verifying the clean
+/// two-image outcome invariants shared by policy-wiring tests.
+fn run_two_image_docx(temp_dir: &Path, extra_args: &[&str]) -> ExtractionRunOutcome {
+    fs::create_dir_all(temp_dir).expect("temporary directory should be creatable");
+    let input_path = temp_dir.join("sample.docx");
+    let output_dir = temp_dir.join("output");
+    let png_bytes = valid_png();
+    write_docx(
+        &input_path,
+        &[
+            ("word/media/photo.png", png_bytes.as_slice()),
+            ("word/media/clip.gif", b"GIF89a"),
+        ],
+    );
+    let mut arguments = vec![
+        "test".to_string(),
+        input_path.to_string_lossy().into_owned(),
+        "--output".to_string(),
+        output_dir.to_string_lossy().into_owned(),
+    ];
+    arguments.extend(extra_args.iter().map(|&arg| arg.to_string()));
+    let request = prepare_request(arguments);
+    let mut observer = RecordingRunObserver::default();
+
+    let outcome = run(request, &mut observer);
+    let output = produced(&outcome);
+
+    assert_eq!(output.output_kind(), ExtractionOutputKind::Images);
+    assert_eq!(output.emitted_images(), 2);
+    assert_eq!(output.documents_with_output(), 1);
+    assert_eq!(outcome.failed_documents(), None);
+    assert_eq!(outcome.rejected_inputs(), None);
+    assert_single_terminal_observation(&observer, &outcome);
+    outcome
+}
+
 /// Document extraction scripted by document path, for run tests whose subject is not archives.
 ///
 /// Only per-document extraction is scripted here. Cover intent and the
@@ -793,45 +830,24 @@ fn epub_identity_is_consistent_across_normal_and_cover_runs() {
 #[test]
 fn run_wires_conversion_and_gif_routing_policies_into_outcome() {
     let temp_dir = temp_test_dir("run", "conversion-and-gif-routing-policies");
-    fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
-    let input_path = temp_dir.join("sample.docx");
-    let output_dir = temp_dir.join("output");
     let gif_dir = temp_dir.join("gifs");
-    let png_bytes = valid_png();
-    write_docx(
-        &input_path,
+    let outcome = run_two_image_docx(
+        &temp_dir,
         &[
-            ("word/media/photo.png", png_bytes.as_slice()),
-            ("word/media/clip.gif", b"GIF89a"),
+            "--convert",
+            "jpg",
+            "--gif-output",
+            &gif_dir.to_string_lossy(),
         ],
     );
-    let request = prepare_request(vec![
-        "test".to_string(),
-        input_path.to_string_lossy().into_owned(),
-        "--output".to_string(),
-        output_dir.to_string_lossy().into_owned(),
-        "--convert".to_string(),
-        "jpg".to_string(),
-        "--gif-output".to_string(),
-        gif_dir.to_string_lossy().into_owned(),
-    ]);
-    let mut observer = RecordingRunObserver::default();
-
-    let outcome = run(request, &mut observer);
     let output = produced(&outcome);
     let gif_routing = output
         .gif_routing()
         .expect("configured GIF routing should reach the outcome");
 
-    assert_eq!(output.output_kind(), ExtractionOutputKind::Images);
-    assert_eq!(output.emitted_images(), 2);
-    assert_eq!(output.documents_with_output(), 1);
     assert_eq!(output.conversion(), Some(&ConversionFacts::new(1, 0)));
     assert_eq!(gif_routing.routed_gifs(), 1);
     assert_eq!(gif_routing.destination(), gif_dir);
-    assert_eq!(outcome.failed_documents(), None);
-    assert_eq!(outcome.rejected_inputs(), None);
-    assert_single_terminal_observation(&observer, &outcome);
 }
 
 /// Verifies a real cover-only policy classifies the outcome as covers with no optional facts.
@@ -873,36 +889,11 @@ fn run_wires_cover_only_policy_into_outcome() {
 #[test]
 fn run_omits_optional_outcome_facts_when_no_policy_flags_are_set() {
     let temp_dir = temp_test_dir("run", "default-no-flags-policy");
-    fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
-    let input_path = temp_dir.join("sample.docx");
-    let output_dir = temp_dir.join("output");
-    let png_bytes = valid_png();
-    write_docx(
-        &input_path,
-        &[
-            ("word/media/photo.png", png_bytes.as_slice()),
-            ("word/media/clip.gif", b"GIF89a"),
-        ],
-    );
-    let request = prepare_request(vec![
-        "test".to_string(),
-        input_path.to_string_lossy().into_owned(),
-        "--output".to_string(),
-        output_dir.to_string_lossy().into_owned(),
-    ]);
-    let mut observer = RecordingRunObserver::default();
-
-    let outcome = run(request, &mut observer);
+    let outcome = run_two_image_docx(&temp_dir, &[]);
     let output = produced(&outcome);
 
-    assert_eq!(output.output_kind(), ExtractionOutputKind::Images);
-    assert_eq!(output.emitted_images(), 2);
-    assert_eq!(output.documents_with_output(), 1);
     assert!(output.conversion().is_none());
     assert!(output.gif_routing().is_none());
-    assert_eq!(outcome.failed_documents(), None);
-    assert_eq!(outcome.rejected_inputs(), None);
-    assert_single_terminal_observation(&observer, &outcome);
 }
 
 /// Verifies a failed document's partial facts are kept and later documents still run.
