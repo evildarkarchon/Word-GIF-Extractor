@@ -874,6 +874,57 @@ impl Read for FailAfterReader {
     }
 }
 
+/// Records whether a watched file appeared on disk, and the largest size it reached
+/// there, while this reader still had bytes left to give.
+///
+/// A streamed file is claimed and grows while its source is still being read; a
+/// buffered one does not exist on disk until the source is finished. Watching both
+/// existence and size from inside the reader tells the two apart even before a
+/// streamed write flushes its first chunk. The final end-of-file read is not
+/// watched, because by then every byte has been handed over and both strategies
+/// would show a whole file. Both the emission tests and the pipeline tests use it,
+/// which is what puts it here rather than in either module.
+pub(crate) struct DiskWatchingReader {
+    cursor: Cursor<Vec<u8>>,
+    watched: PathBuf,
+    saw_output_file: bool,
+    largest_seen: u64,
+}
+
+impl DiskWatchingReader {
+    /// Creates a reader that watches `watched` on disk while serving `data`.
+    pub(crate) fn new(data: Vec<u8>, watched: PathBuf) -> Self {
+        Self {
+            cursor: Cursor::new(data),
+            watched,
+            saw_output_file: false,
+            largest_seen: 0,
+        }
+    }
+
+    /// Returns whether the watched file existed on disk while unread bytes remained.
+    pub(crate) fn saw_output_file(&self) -> bool {
+        self.saw_output_file
+    }
+
+    /// Returns the largest byte length observed on disk while unread bytes remained.
+    pub(crate) fn largest_seen(&self) -> u64 {
+        self.largest_seen
+    }
+}
+
+impl Read for DiskWatchingReader {
+    /// Notes the watched file's existence and current size before a read that still returns bytes.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let unread = self.cursor.position() < self.cursor.get_ref().len() as u64;
+        if unread && let Ok(metadata) = fs::metadata(&self.watched) {
+            self.saw_output_file = true;
+            self.largest_seen = self.largest_seen.max(metadata.len());
+        }
+        self.cursor.read(buffer)
+    }
+}
+
 /// Ignores the live run timeline, for tests that assert files and semantic outcomes.
 ///
 /// Document selection reports into the same stream as the rest of the run, so

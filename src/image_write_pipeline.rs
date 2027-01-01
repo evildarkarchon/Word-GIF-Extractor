@@ -17,9 +17,7 @@ use crate::image_size_limit::ImageSizeLimit;
 use crate::output_placement::OutputPlacement;
 
 pub(crate) use self::discovery::ArchiveImageSource;
-use self::discovery::{
-    AcceptedPayload, ArchiveImageDiscoveryOutcome, PendingImage, discover_image, identify_image,
-};
+use self::discovery::{AcceptedPayload, PendingImage, identify_image};
 use self::emission::{ImageFileEmission, StreamStaging};
 
 /// Valid per-run choices interpreted by the Image write pipeline.
@@ -157,18 +155,6 @@ impl std::error::Error for ImageWriteFailure {
 pub(crate) type ImageWriteOutcome<T = DocumentExtractionFacts> =
     std::result::Result<T, ImageWriteFailure>;
 
-/// One image Archive image discovery accepted, as image preparation receives it.
-///
-/// `source_name` is the source's diagnostic name, the same name acquisition and
-/// extension-fallback warnings use. It travels with the bytes so a conversion
-/// warning can name the image it is about; it never decides an output path.
-#[derive(Debug, PartialEq)]
-struct AcceptedImage {
-    source_name: String,
-    data: Vec<u8>,
-    format: ImageFormat,
-}
-
 /// The role one image takes as the Image write pipeline emits it.
 ///
 /// Exactly one role applies per emitted image, which is what keeps the
@@ -211,8 +197,9 @@ struct StreamedImage<'policy, 'reader> {
 
 /// How preparation treats one accepted image, decided from its Image format alone.
 ///
-/// Deciding before the payload is read is what lets the normal-image visitor stream
-/// every image whose bytes are kept, and buffer only those it must convert.
+/// Deciding before the payload is read is what lets the staging session stream
+/// every image whose bytes are kept, and buffer only those it must convert
+/// (ADR-0030, ADR-0038).
 enum PreparationPlan<'policy> {
     /// The original bytes are emitted unchanged in `role`, beside the warning that
     /// explains a conversion fallback, when there is one.
@@ -224,16 +211,16 @@ enum PreparationPlan<'policy> {
     Convert(&'policy ConversionPolicy),
 }
 
-/// Purpose-free result of applying Image write policy to one accepted image.
+/// Purpose-free result of converting one buffered image under a Conversion policy.
 ///
 /// There is always an image to emit: a conversion that cannot produce the
 /// requested bytes is resolved here, once, for every Image write purpose, by
 /// emitting the original bytes under their original Image format in the
 /// conversion-skipped role (ADR-0023). The warning that explains the fallback
-/// travels beside the image, and each visitor stages it into its own warning
-/// order; no visitor has a fallback case left to resolve.
+/// travels beside the image, and the staging session records it in conversion
+/// phase order; neither visitor has a fallback case left to resolve.
 struct ImagePreparation<'policy> {
-    /// The image ready to emit, in the role preparation decided.
+    /// The image ready to emit, in the role conversion decided.
     image: PreparedImage<'policy>,
     /// The conversion-skipped, animated conversion-skipped or conversion-failed
     /// warning naming the source image, present exactly when conversion fell back
@@ -316,80 +303,6 @@ impl ImageWritePipeline {
         Ok(visitor.facts)
     }
 
-    /// Discovers and writes one required EPUB cover from its scoped payload reader.
-    ///
-    /// Single-shot, unlike [`Self::write_from`]: a cover attempt has exactly one
-    /// source, and normal images need a traversal only because their singular versus
-    /// multiple naming waits on the next source. Taking the reader directly lets the
-    /// signature say "one" where a traversal had to check it at runtime. The source
-    /// facts are raw so the pipeline builds the cover's evidence itself, and a caller
-    /// cannot hand it a normal source that would enable path-extension fallback.
-    ///
-    /// The attempt stages its single prepared image with Image file emission and then
-    /// finishes it, so finishing names the cover singularly after the placement's
-    /// base name: a cover attempt never has a second image to number against.
-    ///
-    /// Returns only the attempt's facts: whether it wrote a cover is read off their
-    /// Emitted image tally, never off a second channel beside them (ADR-0023). A read
-    /// failure and a cover filtered out by the allowed formats write nothing, so EPUB
-    /// cover extraction hands over to its next candidate. A conversion fallback is a
-    /// successful emission, of the original bytes as a conversion-skipped cover.
-    /// [`RequiredCoverVisitor::attempt`] folds the facts into its scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the cover cannot be emitted, retaining the facts the
-    /// attempt accumulated before the failure.
-    fn attempt_required_cover(
-        &self,
-        placement: &OutputPlacement,
-        manifest_path: &str,
-        mime: &str,
-        reader: &mut dyn Read,
-    ) -> ImageWriteOutcome {
-        let source = ArchiveImageSource::required_cover(manifest_path, mime);
-        // A cover is always buffered: the attempt stages one image and finishes, so
-        // emission would hold it back in memory anyway (ADR-0030).
-        let discovered = discover_image(
-            &source,
-            reader,
-            &self.policy.allowed_formats,
-            self.policy.image_size_limit,
-        );
-        let mut result = DocumentExtractionFacts::default();
-        result.warnings.extend(discovered.warnings);
-        let image = match discovered.outcome {
-            ArchiveImageDiscoveryOutcome::Accepted(image) => image,
-            // None of these writes a cover, and the tally says so: the warnings
-            // discovery recorded are the attempt's only facts.
-            ArchiveImageDiscoveryOutcome::Completed
-            | ArchiveImageDiscoveryOutcome::AcquisitionFailed
-            | ArchiveImageDiscoveryOutcome::ExceededSizeLimit => return Ok(result),
-        };
-
-        let prepared = prepare_image_for_write(image, &self.policy);
-        // A cover attempt has one source, so its conversion warning simply follows
-        // the discovery warnings already recorded; the cover is still emitted in
-        // its original bytes as a conversion-skipped cover (ADR-0023).
-        result.warnings.extend(prepared.conversion_warning);
-        let mut emission = ImageFileEmission::new(placement);
-        // This path is bound to the required-cover purpose, so it records covers
-        // whatever role the image took: a routed GIF cover is a routed cover, and a
-        // conversion-skipped cover is a conversion-skipped cover.
-        let tally = &mut result.tally;
-        let mut record_cover = |role| tally.record_cover(tally_role(role));
-        let emitted = emission
-            .stage(prepared.image, &mut record_cover)
-            .and_then(|()| emission.finish(record_cover));
-        if let Err(error) = emitted {
-            return Err(ImageWriteFailure {
-                partial: result,
-                error,
-            });
-        }
-        Ok(result)
-    }
-
     /// Discovers, prepares, and writes sources supplied through one scoped traversal.
     ///
     /// Sources are numbered in the order the traversal visits them, which is the
@@ -430,8 +343,15 @@ pub(crate) struct RequiredCoverVisitor<'pipeline, 'placement> {
 impl RequiredCoverVisitor<'_, '_> {
     /// Discovers and writes one required cover from its raw source facts and payload.
     ///
-    /// The attempt's facts are folded into this scope; whether it wrote a cover is
-    /// answered afterwards by [`Self::has_written_cover`]. See
+    /// Single-shot, unlike [`ImageWritePipeline::write_from`]: a cover attempt has
+    /// one source built with [`ArchiveImageSource::required_cover`] so a caller
+    /// cannot hand it a normal source that would enable path-extension fallback.
+    /// It runs one private [`ImageStaging`] session recording covers via
+    /// [`EmittedImageTally::record_cover`] and folds the resulting outcome into
+    /// this scope; whether it wrote a cover is answered afterwards by
+    /// [`Self::has_written_cover`]. A lone cover stays buffered inside Image file
+    /// emission's undecided lookahead and is named singularly when the session
+    /// finishes (ADR-0030, ADR-0038). See
     /// [`ImageWritePipeline::write_required_cover`] for how the sequence ends.
     ///
     /// # Errors
@@ -445,9 +365,15 @@ impl RequiredCoverVisitor<'_, '_> {
         mime: &str,
         reader: &mut dyn Read,
     ) -> Result<()> {
-        let outcome =
-            self.pipeline
-                .attempt_required_cover(self.placement, manifest_path, mime, reader);
+        let source = ArchiveImageSource::required_cover(manifest_path, mime);
+        let mut staging = ImageStaging::new(&self.pipeline.policy, self.placement);
+        // This path is bound to the required-cover purpose, so it records covers
+        // whatever role the image took: a routed GIF cover is a routed cover, and a
+        // conversion-skipped cover is a conversion-skipped cover (ADR-0017).
+        let outcome = match staging.stage_source(&source, reader, EmittedImageTally::record_cover) {
+            Ok(()) => staging.finish(EmittedImageTally::record_cover),
+            Err(error) => Err(staging.into_failure(error)),
+        };
         self.fold(outcome)
     }
 
@@ -518,23 +444,21 @@ impl RequiredCoverVisitor<'_, '_> {
 
 /// Scoped authority for per-resource discovery, preparation, and ordered emission.
 ///
-/// It holds one Image file emission for its whole traversal and stages every
-/// prepared image with it; naming and placement are emission's, not the visitor's.
-/// The visitor keeps no Output placement of its own: only Image file emission holds
-/// it (ADR-0022), and warning facts name source images rather than the placement.
+/// It delegates its traversal to one private [`ImageStaging`] session bound to
+/// the normal-image recording rule, so naming, placement, discovery,
+/// preparation, and phase-ordered warning accumulation stay shared with required
+/// cover attempts (ADR-0022, ADR-0038). The visitor keeps no Output placement of
+/// its own: only Image file emission holds it, and warning facts name source
+/// images rather than the placement.
 pub(crate) struct ArchiveImageVisitor<'policy, 'placement> {
-    policy: &'policy ImageWritePolicy,
-    facts: NormalImageFacts,
-    emission: ImageFileEmission<'policy, 'placement>,
+    staging: ImageStaging<'policy, 'placement>,
 }
 
 impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
     /// Starts one scoped Archive image discovery traversal.
     fn new(policy: &'policy ImageWritePolicy, placement: &'placement OutputPlacement) -> Self {
         Self {
-            policy,
-            facts: NormalImageFacts::default(),
-            emission: ImageFileEmission::new(placement),
+            staging: ImageStaging::new(policy, placement),
         }
     }
 
@@ -550,27 +474,101 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
         source: ArchiveImageSource,
         reader: &mut dyn Read,
     ) -> Result<()> {
+        // This visitor is bound to the normal-images purpose, so it records
+        // normal images; the role-mapping function supplies only the role. The
+        // binding holds because only this pipeline can build a required-cover
+        // source, and it never hands one to a visitor (ADR-0017).
+        self.staging
+            .stage_source(&source, reader, EmittedImageTally::record_normal_image)
+    }
+
+    /// Records a source that the document adapter could not open.
+    ///
+    /// Every such source warns, whatever its name: a source name never decides
+    /// where a file is written, so no name is grounds for a silent skip.
+    pub(crate) fn unreadable(&mut self, source: ArchiveImageSource, error: impl fmt::Display) {
+        self.staging
+            .record_unreadable(source.diagnostic_name(), error);
+    }
+
+    /// Finishes Image file emission and returns phase-ordered warning facts.
+    ///
+    /// Finishing writes a still-held-back lone image under the singular name.
+    ///
+    /// # Errors
+    ///
+    /// Returns a failure, retaining every fact recorded so far, if that lone image
+    /// cannot be emitted.
+    fn finish(self) -> ImageWriteOutcome {
+        self.staging.finish(EmittedImageTally::record_normal_image)
+    }
+
+    /// Retains facts accumulated before a traversal or emission failure.
+    fn into_failure(self, error: Error) -> ImageWriteFailure {
+        self.staging.into_failure(error)
+    }
+}
+
+/// One private staging session shared by normal-image traversals and required
+/// EPUB cover attempts (ADR-0038).
+///
+/// Owns the run's Image write policy reference, one Image file emission, the
+/// Emitted image tally, and discovery and conversion warnings kept apart while
+/// sources arrive so finishing always reports every discovery warning before any
+/// conversion warning. Each call site supplies its static recording method
+/// (`EmittedImageTally::record_normal_image` or `EmittedImageTally::record_cover`),
+/// keeping the Image write purpose bound at compile time (ADR-0017).
+struct ImageStaging<'policy, 'placement> {
+    policy: &'policy ImageWritePolicy,
+    emission: ImageFileEmission<'policy, 'placement>,
+    discovery_warnings: Vec<DocumentExtractionWarning>,
+    conversion_warnings: Vec<DocumentExtractionWarning>,
+    tally: EmittedImageTally,
+}
+
+impl<'policy, 'placement> ImageStaging<'policy, 'placement> {
+    /// Starts one staging session under `policy` and `placement`.
+    fn new(policy: &'policy ImageWritePolicy, placement: &'placement OutputPlacement) -> Self {
+        Self {
+            policy,
+            emission: ImageFileEmission::new(placement),
+            discovery_warnings: Vec::new(),
+            conversion_warnings: Vec::new(),
+            tally: EmittedImageTally::default(),
+        }
+    }
+
+    /// Identifies, prepares, and stages one source before releasing its reader.
+    ///
+    /// Kept-bytes sources stream through Image file emission (which buffers a
+    /// lone first image while in its undecided lookahead, including a lone
+    /// required cover, per ADR-0030); sources that must be converted are
+    /// buffered first and converted before staging. Non-fatal read and
+    /// size-limit shortfalls become discovery warnings and return `Ok(())`;
+    /// output emission errors are returned immediately.
+    fn stage_source(
+        &mut self,
+        source: &ArchiveImageSource,
+        reader: &mut dyn Read,
+        record: fn(&mut EmittedImageTally, TallyRole),
+    ) -> Result<()> {
         let discovered = identify_image(
-            &source,
+            source,
             reader,
             &self.policy.allowed_formats,
             self.policy.image_size_limit,
         );
-        self.facts.discovery_warnings.extend(discovered.warnings);
+        self.discovery_warnings.extend(discovered.warnings);
 
-        let ArchiveImageDiscoveryOutcome::Accepted(pending) = discovered.outcome else {
-            return Ok(());
-        };
-        let PendingImage {
+        let Some(PendingImage {
             source_name,
             format,
             payload,
-        } = pending;
+        }) = discovered.image
+        else {
+            return Ok(());
+        };
 
-        // This visitor is bound to the normal-images purpose, so it records
-        // normal images; the role-mapping function supplies only the role. The
-        // binding holds because only this pipeline can build a required-cover
-        // source, and it never hands one to a visitor.
         match plan_preparation(&source_name, format, self.policy) {
             PreparationPlan::Original {
                 role,
@@ -582,17 +580,16 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
                         format,
                         role,
                     },
-                    normal_image_recorder(&mut self.facts.tally),
+                    tally_recorder(&mut self.tally, record),
                 )?;
                 match staged {
                     // The fallback warning waits until the source is read through,
                     // so a source that runs short warns once, for running short,
                     // as it did when every source was buffered before preparing.
                     StreamStaging::Staged => {
-                        self.facts.conversion_warnings.extend(conversion_warning);
+                        self.conversion_warnings.extend(conversion_warning);
                     }
                     StreamStaging::SourceFellShort(shortfall) => self
-                        .facts
                         .discovery_warnings
                         .push(shortfall.into_warning(&source_name)),
                 }
@@ -602,61 +599,50 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
                 let data = match payload.buffer() {
                     Ok(data) => data,
                     Err(shortfall) => {
-                        self.facts
-                            .discovery_warnings
+                        self.discovery_warnings
                             .push(shortfall.into_warning(&source_name));
                         return Ok(());
                     }
                 };
-                let prepared = convert_accepted(
-                    AcceptedImage {
-                        source_name,
-                        data,
-                        format,
-                    },
-                    conversion,
-                );
+                let prepared = convert_accepted(source_name, data, format, conversion);
                 // A conversion fallback's warning goes to the conversion phase, so
-                // every discovery warning in the traversal still precedes it. It
+                // every discovery warning in the session still precedes it. It
                 // names the source image, not the Output placement, so two
-                // fallbacks in one document stay distinguishable.
-                self.facts
-                    .conversion_warnings
-                    .extend(prepared.conversion_warning);
+                // fallbacks in one document stay distinguishable (ADR-0023).
+                self.conversion_warnings.extend(prepared.conversion_warning);
                 self.emission
-                    .stage(prepared.image, normal_image_recorder(&mut self.facts.tally))
+                    .stage(prepared.image, tally_recorder(&mut self.tally, record))
             }
         }
     }
 
     /// Records a source that the document adapter could not open.
-    ///
-    /// Every such source warns, whatever its name: a source name never decides
-    /// where a file is written, so no name is grounds for a silent skip.
-    pub(crate) fn unreadable(&mut self, source: ArchiveImageSource, error: impl fmt::Display) {
-        self.facts.discovery_warnings.push(
-            DocumentExtractionWarning::archive_image_acquisition_failed(
-                source.diagnostic_name(),
+    fn record_unreadable(&mut self, source_name: &str, error: impl fmt::Display) {
+        self.discovery_warnings
+            .push(DocumentExtractionWarning::archive_image_acquisition_failed(
+                source_name,
                 error,
-            ),
-        );
+            ));
     }
 
-    /// Finishes Image file emission and returns phase-ordered warning facts.
+    /// Finishes Image file emission and returns phase-ordered facts.
     ///
     /// Finishing writes a still-held-back lone image under the singular name.
     ///
     /// # Errors
     ///
-    /// Returns a failure, retaining every fact recorded so far, if that lone image
-    /// cannot be emitted.
-    fn finish(mut self) -> ImageWriteOutcome {
-        // Finishing consumes the emission, moving only that field out of `self`; the
-        // facts stay reachable, so the lone image is recorded before they are collected.
-        let finished = self
-            .emission
-            .finish(normal_image_recorder(&mut self.facts.tally));
-        let result = self.facts.into_facts();
+    /// Returns a failure, retaining every fact recorded so far, if that lone
+    /// image cannot be emitted.
+    fn finish(self, record: fn(&mut EmittedImageTally, TallyRole)) -> ImageWriteOutcome {
+        let Self {
+            emission,
+            discovery_warnings,
+            conversion_warnings,
+            mut tally,
+            ..
+        } = self;
+        let finished = emission.finish(tally_recorder(&mut tally, record));
+        let result = collect_facts(tally, discovery_warnings, conversion_warnings);
         match finished {
             Ok(()) => Ok(result),
             Err(error) => Err(ImageWriteFailure {
@@ -666,66 +652,35 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
         }
     }
 
-    /// Retains facts accumulated before a traversal or emission failure.
+    /// Retains phase-ordered facts accumulated before an error.
     fn into_failure(self, error: Error) -> ImageWriteFailure {
         ImageWriteFailure {
-            partial: self.facts.into_facts(),
+            partial: collect_facts(
+                self.tally,
+                self.discovery_warnings,
+                self.conversion_warnings,
+            ),
             error,
         }
     }
 }
 
-/// Facts one normal-image visitor accumulates over its traversal.
+/// Collects a staging session's tally and phase-ordered warnings.
 ///
-/// Discovery and conversion warnings are kept apart while the traversal runs, so
-/// collecting them can report every discovery warning before any conversion warning
-/// whichever order the sources produced them in.
-#[derive(Default)]
-struct NormalImageFacts {
+/// Discovery warnings always precede conversion warnings, the phase order every
+/// Document extraction facts value reports.
+fn collect_facts(
+    tally: EmittedImageTally,
     discovery_warnings: Vec<DocumentExtractionWarning>,
     conversion_warnings: Vec<DocumentExtractionWarning>,
-    tally: EmittedImageTally,
-}
-
-impl NormalImageFacts {
-    /// Collects these facts with discovery warnings before conversion warnings, the
-    /// phase order every Document extraction facts value reports.
-    fn into_facts(self) -> DocumentExtractionFacts {
-        DocumentExtractionFacts::new(
-            self.tally,
-            self.discovery_warnings
-                .into_iter()
-                .chain(self.conversion_warnings)
-                .collect(),
-        )
-    }
-}
-
-/// Applies Image write policy's GIF routing and conversion to one accepted image.
-///
-/// Purpose-free: a conversion that cannot produce requested bytes falls back to
-/// the original bytes under the original Image format, in the conversion-skipped
-/// role, with one warning naming the source image. The same happens for a normal
-/// image and a required cover alike (ADR-0023), so a caller never resolves a
-/// fallback itself; it stages the image and the warning it is handed.
-fn prepare_image_for_write(
-    image: AcceptedImage,
-    policy: &ImageWritePolicy,
-) -> ImagePreparation<'_> {
-    match plan_preparation(&image.source_name, image.format, policy) {
-        PreparationPlan::Original {
-            role,
-            conversion_warning,
-        } => ImagePreparation {
-            image: PreparedImage {
-                data: image.data,
-                format: image.format,
-                role,
-            },
-            conversion_warning,
-        },
-        PreparationPlan::Convert(conversion) => convert_accepted(image, conversion),
-    }
+) -> DocumentExtractionFacts {
+    DocumentExtractionFacts::new(
+        tally,
+        discovery_warnings
+            .into_iter()
+            .chain(conversion_warnings)
+            .collect(),
+    )
 }
 
 /// Decides from an accepted image's Image format alone how preparation treats it.
@@ -734,9 +689,7 @@ fn prepare_image_for_write(
 /// is configured. Without a Conversion policy every other image is preserved. With
 /// one, a source the policy keeps without decoding is preserved, or emitted
 /// conversion-skipped beside a warning naming `source_name` when its format cannot
-/// be converted, and anything else has to be converted. This is the whole of the
-/// format-only half of preparation, shared by the buffered and streamed paths, so
-/// the two cannot decide an image differently.
+/// be converted, and anything else has to be converted.
 fn plan_preparation<'policy>(
     source_name: &str,
     format: ImageFormat,
@@ -787,45 +740,47 @@ fn plan_preparation<'policy>(
 /// The fallback is emitted under the original Image format in the conversion-skipped
 /// role, beside one warning naming the source image.
 fn convert_accepted<'policy>(
-    image: AcceptedImage,
+    source_name: String,
+    data: Vec<u8>,
+    format: ImageFormat,
     conversion: &ConversionPolicy,
 ) -> ImagePreparation<'policy> {
-    match conversion.convert(&image.data, image.format) {
-        Ok(ConversionOutcome::Converted(converted_bytes, format)) => {
+    match conversion.convert(&data, format) {
+        Ok(ConversionOutcome::Converted(converted_bytes, converted_format)) => {
             ImagePreparation::ready(PreparedImage {
                 data: converted_bytes,
-                format,
+                format: converted_format,
                 role: EmittedImageRole::Converted,
             })
         }
         Ok(ConversionOutcome::PreservedMatchingSource) => ImagePreparation::ready(PreparedImage {
-            data: image.data,
-            format: image.format,
+            data,
+            format,
             role: EmittedImageRole::Preserved,
         }),
         Ok(ConversionOutcome::UnsupportedSource(original_format)) => ImagePreparation::fell_back(
-            image.data,
+            data,
             original_format,
             DocumentExtractionWarning::ConversionSkipped {
-                source_name: image.source_name,
+                source_name,
                 format: original_format,
             },
         ),
         // Kept the same way an unsupported source is, so an animated GIF cover is
         // still a written cover (ADR-0023) and is counted among skipped conversions.
         Ok(ConversionOutcome::AnimatedSource(original_format)) => ImagePreparation::fell_back(
-            image.data,
+            data,
             original_format,
             DocumentExtractionWarning::AnimatedConversionSkipped {
-                source_name: image.source_name,
+                source_name,
                 format: original_format,
             },
         ),
         Err(error) => ImagePreparation::fell_back(
-            image.data,
-            image.format,
+            data,
+            format,
             DocumentExtractionWarning::ConversionFailed {
-                source_name: image.source_name,
+                source_name,
                 detail: error.to_string(),
             },
         ),
@@ -835,10 +790,10 @@ fn convert_accepted<'policy>(
 /// Maps an Emitted image role onto the Emitted image tally's destination-free role.
 ///
 /// This is the one place production maps roles for counting (ADR-0017). Both
-/// visitors' recording closures call it with each role Image file emission reports
-/// once a file is complete, and record the result under their own Image write
-/// purpose: each caller is statically bound to one purpose, so no runtime purpose
-/// value is passed here.
+/// visitors pass their static recording method to [`tally_recorder`], which
+/// calls this function with each role Image file emission reports once a file
+/// is complete: each caller is statically bound to one Image write purpose, so
+/// no runtime purpose value is passed here.
 fn tally_role(role: EmittedImageRole<'_>) -> TallyRole {
     // The match stays exhaustive so a new Emitted image role fails to compile
     // here rather than silently defaulting to no count at all.
@@ -850,13 +805,17 @@ fn tally_role(role: EmittedImageRole<'_>) -> TallyRole {
     }
 }
 
-/// Returns the recording callback that counts each completed file as a normal image.
+/// Returns the recording callback that counts each completed file via `record`.
 ///
-/// The one home of the normal-image recording rule: the normal-image visitor stages
-/// and finishes through it, and it maps roles only through [`tally_role`] (ADR-0017).
-/// The callback borrows `tally` mutably until it is dropped.
-fn normal_image_recorder(tally: &mut EmittedImageTally) -> impl FnMut(EmittedImageRole<'_>) + '_ {
-    move |role: EmittedImageRole<'_>| tally.record_normal_image(tally_role(role))
+/// The one home of the recording adapter: the staging session stages and
+/// finishes through it with the caller's static recording method, and it maps
+/// roles only through [`tally_role`] (ADR-0017). The callback borrows `tally`
+/// mutably until it is dropped.
+fn tally_recorder(
+    tally: &mut EmittedImageTally,
+    record: fn(&mut EmittedImageTally, TallyRole),
+) -> impl FnMut(EmittedImageRole<'_>) + '_ {
+    move |role: EmittedImageRole<'_>| record(tally, tally_role(role))
 }
 
 #[cfg(test)]

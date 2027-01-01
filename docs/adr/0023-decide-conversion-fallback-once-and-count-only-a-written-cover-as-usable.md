@@ -1,5 +1,13 @@
 # Decide conversion fallback once, and count only a written cover as usable
 
+> **Amended by ADR-0038.** The parallel per-image paths left separate below
+> are now unified into one private staging session (`ImageStaging`) shared by
+> normal images and required EPUB covers. `prepare_image_for_write` and
+> `AcceptedImage` are deleted while `ImagePreparation` remains for
+> `convert_accepted`. Purpose-independent conversion fallback, written-cover
+> usability, source-named conversion warnings, and deleting
+> `RequiredCoverDisposition` all stand.
+
 A user who runs `--cover-only --cover-fallback` expects one of two things from every EPUB: its cover, or, when it has no usable cover, its normal images. Today some EPUBs give neither, with nothing beyond a warning to say why:
 - When `--formats` filters out the declared cover's Image format, the cover is skipped, the filename cover candidate is never tried, and fallback does not run. The EPUB writes nothing.
 - When a cover's conversion is unsupported, such as an SVG cover with `--convert png`, or fails on a payload that cannot be decoded, the cover is not written at all. A normal image in exactly the same situation is written in its original bytes. Again the filename candidate and fallback are skipped.

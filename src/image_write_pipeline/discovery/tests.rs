@@ -1,25 +1,26 @@
-//! Tests for the format recognizers and acquisition entry point of Archive image discovery.
+//! Tests for the format recognizers, identification entry point, and payload
+//! acquisition of Archive image discovery.
 //!
 //! The recognizers are module-private, and they are tested directly on purpose.
 //! Each one carries its own documented contract — the bounded magic-byte scan,
 //! the declared-MIME normalization, the SVG search window and the EMF offset
 //! check — and each contract is a value-to-value function with no I/O. Routing
-//! these assertions back through `discover_image` would mean constructing a
+//! these assertions back through `identify_image` would mean constructing a
 //! source, with its Image write purpose, and an allow-set in order to observe
 //! that one signature is recognized, which reproduces at smaller scale the
-//! coupling this module's tests exist to remove. `discover_image` is tested
-//! below, separately from the recognizers, for the facts that only it produces:
-//! evidence precedence, the bounded read boundary, the fallback warning, the
-//! decisions that differ by the source's Image write purpose and the two-phase
-//! read.
+//! coupling this module's tests exist to remove. `identify_image` and
+//! `AcceptedPayload` are tested below, separately from the recognizers, for the
+//! facts that only they produce: evidence precedence, the bounded read
+//! boundary, the fallback warning, the decisions that differ by the source's
+//! Image write purpose, prefix-read failure, and payload buffering and
+//! streaming under the Image size limit.
 //!
-//! The entry-point tests run over in-memory readers, with no archive and no
-//! filesystem: the returned discovery outcome, its accepted payload and its
-//! ordered warning facts are the whole external behaviour, and asserting them as
-//! values is what distinguishes a non-emitting outcome from a failed
-//! acquisition. Both Image write purposes are driven here so that their
-//! divergent handling of unidentified evidence — silent completion for a normal
-//! image, defaulting with a warning for a required cover — reads side by side.
+//! These tests run over in-memory readers, with no archive and no filesystem:
+//! the returned `DiscoveredImage`, its pending payload, and its ordered warning
+//! facts are the whole external behaviour. Both Image write purposes are driven
+//! here so that their divergent handling of unidentified evidence — silent
+//! completion for a normal image, defaulting with a warning for a required
+//! cover — reads side by side.
 //!
 //! Window and limit boundaries are asserted against literal byte counts rather
 //! than against the constants that define them; comparing a constant to itself
@@ -273,14 +274,15 @@ fn xhtml_page_with_inline_svg_completes_silently() {
         ArchiveImageSource::named("OEBPS/titlepage.xhtml").with_mime("application/xhtml+xml");
     let mut reader = Cursor::new(CALIBRE_TITLE_PAGE.to_vec());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &ImageFormat::all_set(),
         ImageSizeLimit::DEFAULT,
     );
 
-    assert_eq!(discovered, completed_silently());
+    assert!(image.is_none());
+    assert!(warnings.is_empty());
 }
 
 #[test]
@@ -308,49 +310,12 @@ fn declared_mime_is_normalized_before_it_is_looked_up() {
     assert_eq!(format_from_mime("text/plain"), None);
 }
 
-/// Returns the discovery outcome that accepts `data` as `format` from the source
-/// named `source_name`, carrying `warnings`.
-///
-/// Every accepted-source assertion below compares against one of these, so the
-/// payload is asserted as a value rather than read back out of a match arm. The
-/// source name is spelled out by each test, which pins that discovery hands the
-/// source's diagnostic name on to image preparation.
-fn accepted_with(
-    source_name: &str,
-    data: Vec<u8>,
-    format: ImageFormat,
-    warnings: Vec<DocumentExtractionWarning>,
-) -> DiscoveredImage {
-    DiscoveredImage {
-        outcome: ArchiveImageDiscoveryOutcome::Accepted(AcceptedImage {
-            source_name: source_name.to_string(),
-            data,
-            format,
-        }),
-        warnings,
-    }
-}
-
-/// Returns the discovery outcome that accepts `data` as `format` from the source
-/// named `source_name`, with no warning.
-fn accepted(source_name: &str, data: Vec<u8>, format: ImageFormat) -> DiscoveredImage {
-    accepted_with(source_name, data, format, Vec::new())
-}
-
-/// Returns the discovery outcome that completes without emission and without a warning.
-fn completed_silently() -> DiscoveredImage {
-    DiscoveredImage {
-        outcome: ArchiveImageDiscoveryOutcome::Completed,
-        warnings: Vec::new(),
-    }
-}
-
 #[test]
 fn magic_evidence_outranks_a_conflicting_extension_and_mime() {
     let source = ArchiveImageSource::named("word/media/image.jpg").with_mime("image/gif");
     let mut reader = Cursor::new(MINIMAL_PNG.to_vec());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &ImageFormat::all_set(),
@@ -359,13 +324,16 @@ fn magic_evidence_outranks_a_conflicting_extension_and_mime() {
 
     // The empty warning list is half the point: the fallback warning belongs to
     // extension evidence alone, and a normal source's `.jpg` name never got to speak.
+    assert!(warnings.is_empty());
+    let pending = image.expect("magic PNG evidence should accept the source");
+    assert_eq!(pending.source_name, "word/media/image.jpg");
+    assert_eq!(pending.format, ImageFormat::Png);
     assert_eq!(
-        discovered,
-        accepted(
-            "word/media/image.jpg",
-            MINIMAL_PNG.to_vec(),
-            ImageFormat::Png
-        )
+        pending
+            .payload
+            .buffer()
+            .expect("accepted payload should buffer"),
+        MINIMAL_PNG
     );
 }
 
@@ -375,7 +343,7 @@ fn path_extension_outranks_mime_and_emits_the_fallback_warning() {
     let payload = b"not actually a png".to_vec();
     let mut reader = Cursor::new(payload.clone());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &ImageFormat::all_set(),
@@ -386,16 +354,21 @@ fn path_extension_outranks_mime_and_emits_the_fallback_warning() {
     // is what makes it Archive image discovery's warning rather than any Image
     // write purpose's — no purpose-specific decision runs on this path.
     assert_eq!(
-        discovered,
-        accepted_with(
-            "word/media/image.png",
-            payload,
-            ImageFormat::Png,
-            vec![DocumentExtractionWarning::ExtensionFallback {
-                source_name: "word/media/image.png".to_string(),
-                format: ImageFormat::Png,
-            }]
-        )
+        warnings,
+        vec![DocumentExtractionWarning::ExtensionFallback {
+            source_name: "word/media/image.png".to_string(),
+            format: ImageFormat::Png,
+        }]
+    );
+    let pending = image.expect("extension evidence should accept the source");
+    assert_eq!(pending.source_name, "word/media/image.png");
+    assert_eq!(pending.format, ImageFormat::Png);
+    assert_eq!(
+        pending
+            .payload
+            .buffer()
+            .expect("accepted payload should buffer"),
+        payload
     );
 }
 
@@ -405,7 +378,7 @@ fn declared_mime_identifies_only_after_magic_and_extension_evidence_fail() {
     let payload = b"unknown bytes".to_vec();
     let mut reader = Cursor::new(payload.clone());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &ImageFormat::all_set(),
@@ -414,9 +387,16 @@ fn declared_mime_identifies_only_after_magic_and_extension_evidence_fail() {
 
     // `.bin` is not an image extension, so the extension rung is skipped rather
     // than failed — and MIME evidence emits no fallback warning of its own.
+    assert!(warnings.is_empty());
+    let pending = image.expect("declared MIME should accept the source");
+    assert_eq!(pending.source_name, "media/image.bin");
+    assert_eq!(pending.format, ImageFormat::Png);
     assert_eq!(
-        discovered,
-        accepted("media/image.bin", payload, ImageFormat::Png)
+        pending
+            .payload
+            .buffer()
+            .expect("accepted payload should buffer"),
+        payload
     );
 }
 
@@ -425,14 +405,15 @@ fn unidentified_normal_source_completes_silently_after_the_bounded_read() {
     let source = ArchiveImageSource::named("word/media/image.bin");
     let mut reader = Cursor::new(vec![0; 4096]);
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
         ImageSizeLimit::DEFAULT,
     );
 
-    assert_eq!(discovered, completed_silently());
+    assert!(image.is_none());
+    assert!(warnings.is_empty());
     assert_eq!(reader.position(), 1027);
 }
 
@@ -443,7 +424,7 @@ fn filtered_source_consumes_the_whole_evidence_window() {
     payload[..6].copy_from_slice(b"GIF89a");
     let mut reader = Cursor::new(payload);
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
@@ -453,8 +434,33 @@ fn filtered_source_consumes_the_whole_evidence_window() {
     // The format is identifiable from byte 0, so the read boundary is not
     // coupled to how early identification succeeds: the window is consumed
     // first, then the decision is made.
-    assert_eq!(discovered, completed_silently());
+    assert!(image.is_none());
+    assert!(warnings.is_empty());
     assert_eq!(reader.position(), 1027);
+}
+
+/// Verifies a read failure inside the 1,027-byte evidence window returns no
+/// pending image and records an acquisition warning naming the source.
+#[test]
+fn prefix_read_failure_returns_no_image_and_records_acquisition_warning() {
+    let source = ArchiveImageSource::named("word/media/corrupt.png");
+    let mut reader = FailAfterReader::new(vec![0; 2048], 500);
+
+    let DiscoveredImage { image, warnings } = identify_image(
+        &source,
+        &mut reader,
+        &ImageFormat::all_set(),
+        ImageSizeLimit::DEFAULT,
+    );
+
+    assert!(image.is_none());
+    assert_eq!(
+        warnings,
+        vec![DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+            source_name: "word/media/corrupt.png".to_string(),
+            detail: "injected archive resource failure".to_string(),
+        }]
+    );
 }
 
 #[test]
@@ -469,16 +475,23 @@ fn accepted_source_retains_its_evidence_prefix_and_appends_the_remainder() {
     }
     let mut reader = Cursor::new(original.clone());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
         ImageSizeLimit::DEFAULT,
     );
 
+    assert!(warnings.is_empty());
+    let pending = image.expect("PNG source should be accepted");
+    assert_eq!(pending.source_name, "word/media/image.bin");
+    assert_eq!(pending.format, ImageFormat::Png);
     assert_eq!(
-        discovered,
-        accepted("word/media/image.bin", original.clone(), ImageFormat::Png)
+        pending
+            .payload
+            .buffer()
+            .expect("accepted payload should buffer"),
+        original
     );
     assert_eq!(reader.position(), original.len() as u64);
 }
@@ -494,16 +507,23 @@ fn bom_prefixed_svg_ending_inside_the_window_is_accepted() {
     assert_eq!(svg.len(), 1027);
     let mut reader = Cursor::new(svg.clone());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Svg]),
         ImageSizeLimit::DEFAULT,
     );
 
+    assert!(warnings.is_empty());
+    let pending = image.expect("BOM-prefixed SVG inside the window should be accepted");
+    assert_eq!(pending.source_name, "word/media/vector.bin");
+    assert_eq!(pending.format, ImageFormat::Svg);
     assert_eq!(
-        discovered,
-        accepted("word/media/vector.bin", svg, ImageFormat::Svg)
+        pending
+            .payload
+            .buffer()
+            .expect("accepted SVG payload should buffer"),
+        svg
     );
     // The payload ends exactly at the read boundary, so acceptance must not have
     // gone looking for a tail that is not there.
@@ -518,14 +538,15 @@ fn bom_prefixed_svg_beyond_the_window_completes_at_the_read_boundary() {
     svg.extend_from_slice(b"<svg>");
     let mut reader = Cursor::new(svg);
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Svg]),
         ImageSizeLimit::DEFAULT,
     );
 
-    assert_eq!(discovered, completed_silently());
+    assert!(image.is_none());
+    assert!(warnings.is_empty());
     assert_eq!(reader.position(), 1027);
 }
 
@@ -536,7 +557,7 @@ fn required_cover_with_unidentified_evidence_continues_as_jpeg() {
     let original = vec![0x5a; 4096];
     let mut reader = Cursor::new(original.clone());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Jpg]),
@@ -546,15 +567,20 @@ fn required_cover_with_unidentified_evidence_continues_as_jpeg() {
     // The `.png` in the name is diagnostic identity, not evidence: a required
     // cover carries no path evidence, so unknown MIME leaves it unidentified.
     assert_eq!(
-        discovered,
-        accepted_with(
-            "OPS/cover.png",
-            original.clone(),
-            ImageFormat::Jpg,
-            vec![DocumentExtractionWarning::CoverDefaultToJpeg {
-                mime: "application/octet-stream".to_string(),
-            }]
-        )
+        warnings,
+        vec![DocumentExtractionWarning::CoverDefaultToJpeg {
+            mime: "application/octet-stream".to_string(),
+        }]
+    );
+    let pending = image.expect("unidentified required cover should default to JPEG");
+    assert_eq!(pending.source_name, "OPS/cover.png");
+    assert_eq!(pending.format, ImageFormat::Jpg);
+    assert_eq!(
+        pending
+            .payload
+            .buffer()
+            .expect("accepted required cover should buffer"),
+        original
     );
     assert_eq!(reader.position(), original.len() as u64);
 }
@@ -566,7 +592,7 @@ fn required_cover_whose_format_is_filtered_completes_with_a_warning() {
     payload[..3].copy_from_slice(b"\xFF\xD8\xFF");
     let mut reader = Cursor::new(payload);
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
@@ -574,50 +600,50 @@ fn required_cover_whose_format_is_filtered_completes_with_a_warning() {
     );
 
     // Where a filtered normal image completes silently, a filtered cover says
-    // why it produced nothing — the same outcome, a different warning list.
+    // why it produced nothing — `image` is `None` either way, with a different
+    // warning list.
+    assert!(image.is_none());
     assert_eq!(
-        discovered,
-        DiscoveredImage {
-            outcome: ArchiveImageDiscoveryOutcome::Completed,
-            warnings: vec![DocumentExtractionWarning::UnsupportedCoverFormat {
-                format: ImageFormat::Jpg,
-            }],
-        }
+        warnings,
+        vec![DocumentExtractionWarning::UnsupportedCoverFormat {
+            format: ImageFormat::Jpg,
+        }]
     );
     assert_eq!(reader.position(), 1027);
 }
 
 #[test]
-fn required_cover_failing_mid_payload_returns_ordered_acquisition_facts() {
+fn required_cover_failing_mid_payload_reports_defaulting_then_unreadable_shortfall() {
     let source = ArchiveImageSource::required_cover("OPS/cover.bin", "application/octet-stream");
     // Fails after the evidence window but before the payload ends, so the
-    // defaulting decision is already recorded when acquisition gives out.
+    // defaulting decision is already recorded when buffering gives out.
     let mut reader = FailAfterReader::new(vec![0; 2048], 1100);
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Jpg]),
         ImageSizeLimit::DEFAULT,
     );
 
-    // Warning order is a property of this outcome, not of the fold that the
-    // pipeline later performs over it, so it is asserted as a sequence here.
     assert_eq!(
-        discovered,
-        DiscoveredImage {
-            outcome: ArchiveImageDiscoveryOutcome::AcquisitionFailed,
-            warnings: vec![
-                DocumentExtractionWarning::CoverDefaultToJpeg {
-                    mime: "application/octet-stream".to_string(),
-                },
-                DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
-                    source_name: "OPS/cover.bin".to_string(),
-                    detail: "injected archive resource failure".to_string(),
-                },
-            ],
-        }
+        warnings,
+        vec![DocumentExtractionWarning::CoverDefaultToJpeg {
+            mime: "application/octet-stream".to_string(),
+        }]
     );
+    let pending = image.expect("unidentified required cover should default to JPEG");
+    assert_eq!(pending.source_name, "OPS/cover.bin");
+    assert_eq!(pending.format, ImageFormat::Jpg);
+    let shortfall = pending
+        .payload
+        .buffer()
+        .expect_err("a reader failing mid-payload should produce a shortfall");
+    assert!(matches!(
+        &shortfall,
+        PayloadShortfall::Unreadable(error)
+            if error.to_string() == "injected archive resource failure"
+    ));
 }
 
 /// Parses a test's Image size limit from its command-line spelling.
@@ -642,10 +668,10 @@ fn pending_png<'reader>(
 ) -> AcceptedPayload<'reader> {
     let source = ArchiveImageSource::named("word/media/image.png");
     let discovered = identify_image(&source, reader, &HashSet::from([ImageFormat::Png]), limit);
-    match discovered.outcome {
-        ArchiveImageDiscoveryOutcome::Accepted(pending) => pending.payload,
-        _ => panic!("a PNG source should be accepted"),
-    }
+    discovered
+        .image
+        .expect("a PNG source should be accepted")
+        .payload
 }
 
 /// A writer that fails every write, standing in for a full disk.
@@ -669,41 +695,48 @@ fn payload_of_exactly_the_limit_is_accepted() {
     let payload = png_payload(2048);
     let mut reader = Cursor::new(payload.clone());
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
         limit_of("2K"),
     );
 
+    assert!(warnings.is_empty());
+    let pending = image.expect("PNG source should be accepted");
+    assert_eq!(pending.source_name, "word/media/image.png");
+    assert_eq!(pending.format, ImageFormat::Png);
     assert_eq!(
-        discovered,
-        accepted("word/media/image.png", payload, ImageFormat::Png)
+        pending
+            .payload
+            .buffer()
+            .expect("a payload of exactly the limit should buffer"),
+        payload
     );
 }
 
 #[test]
-fn payload_past_the_limit_warns_and_reads_one_byte_beyond_it() {
+fn payload_past_the_limit_stops_one_byte_beyond_it() {
     let source = ArchiveImageSource::named("word/media/image.png");
     let mut reader = Cursor::new(png_payload(8192));
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
         limit_of("2K"),
     );
 
-    assert_eq!(
-        discovered,
-        DiscoveredImage {
-            outcome: ArchiveImageDiscoveryOutcome::ExceededSizeLimit,
-            warnings: vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
-                source_name: "word/media/image.png".to_string(),
-                limit: limit_of("2K"),
-            }],
-        }
-    );
+    assert!(warnings.is_empty());
+    let pending = image.expect("PNG source should be accepted");
+    let shortfall = pending
+        .payload
+        .buffer()
+        .expect_err("a payload past the limit should return a shortfall");
+    assert!(matches!(
+        shortfall,
+        PayloadShortfall::ExceedsLimit(limit) if limit == limit_of("2K")
+    ));
     // One byte past 2,048 is enough to know the limit was exceeded, so the rest of
     // the payload is never read into memory.
     assert_eq!(reader.position(), 2049);
@@ -716,28 +749,36 @@ fn limit_inside_the_evidence_window_is_exceeded_after_identification() {
     let source = ArchiveImageSource::named("word/media/image.png");
     let mut reader = Cursor::new(png_payload(4096));
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Png]),
         limit_of("100"),
     );
 
-    assert_eq!(
-        discovered.outcome,
-        ArchiveImageDiscoveryOutcome::ExceededSizeLimit
-    );
+    assert!(warnings.is_empty());
+    let pending =
+        image.expect("identification runs before the payload is checked against the limit");
+    assert_eq!(pending.format, ImageFormat::Png);
+    let shortfall = pending
+        .payload
+        .buffer()
+        .expect_err("a prefix already past the limit should return a shortfall");
+    assert!(matches!(
+        shortfall,
+        PayloadShortfall::ExceedsLimit(limit) if limit == limit_of("100")
+    ));
     assert_eq!(reader.position(), 1027);
 }
 
-/// Pins that a cover past the limit ends like an unreadable one, warning after
-/// whatever identification already said.
+/// Pins that a cover past the limit reports its identification warning and then
+/// stops with an `ExceedsLimit` shortfall when buffered.
 #[test]
-fn required_cover_past_the_limit_warns_after_its_identification_facts() {
+fn required_cover_past_the_limit_reports_defaulting_then_size_limit_shortfall() {
     let source = ArchiveImageSource::required_cover("OPS/cover.bin", "application/octet-stream");
     let mut reader = Cursor::new(vec![0x5a; 4096]);
 
-    let discovered = discover_image(
+    let DiscoveredImage { image, warnings } = identify_image(
         &source,
         &mut reader,
         &HashSet::from([ImageFormat::Jpg]),
@@ -745,20 +786,22 @@ fn required_cover_past_the_limit_warns_after_its_identification_facts() {
     );
 
     assert_eq!(
-        discovered,
-        DiscoveredImage {
-            outcome: ArchiveImageDiscoveryOutcome::ExceededSizeLimit,
-            warnings: vec![
-                DocumentExtractionWarning::CoverDefaultToJpeg {
-                    mime: "application/octet-stream".to_string(),
-                },
-                DocumentExtractionWarning::ImageSizeLimitExceeded {
-                    source_name: "OPS/cover.bin".to_string(),
-                    limit: limit_of("2K"),
-                },
-            ],
-        }
+        warnings,
+        vec![DocumentExtractionWarning::CoverDefaultToJpeg {
+            mime: "application/octet-stream".to_string(),
+        }]
     );
+    let pending = image.expect("unidentified required cover should default to JPEG");
+    assert_eq!(pending.source_name, "OPS/cover.bin");
+    assert_eq!(pending.format, ImageFormat::Jpg);
+    let shortfall = pending
+        .payload
+        .buffer()
+        .expect_err("an oversize cover payload should return a shortfall");
+    assert!(matches!(
+        shortfall,
+        PayloadShortfall::ExceedsLimit(limit) if limit == limit_of("2K")
+    ));
 }
 
 #[test]

@@ -6,11 +6,11 @@ use super::*;
 use crate::emitted_image_tally::EmittedImageTally;
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
-use crate::image_write_pipeline::discovery::{ArchiveImageDiscoveryOutcome, identify_image};
-use crate::image_write_pipeline::{
-    ArchiveImageSource, DocumentExtractionFacts, normal_image_recorder,
+use crate::image_write_pipeline::discovery::identify_image;
+use crate::image_write_pipeline::{ArchiveImageSource, DocumentExtractionFacts, tally_recorder};
+use crate::test_support::{
+    DiskWatchingReader, FailAfterReader, MINIMAL_PNG, file_names_in, temp_test_dir,
 };
-use crate::test_support::{FailAfterReader, MINIMAL_PNG, file_names_in, temp_test_dir};
 
 /// Builds one prepared image by hand, as preparation would have handed it over.
 fn prepared<'policy>(
@@ -35,7 +35,7 @@ fn emit_all<'policy>(
     images: Vec<PreparedImage<'policy>>,
 ) -> Result<DocumentExtractionFacts> {
     let mut tally = EmittedImageTally::default();
-    let mut record = normal_image_recorder(&mut tally);
+    let mut record = tally_recorder(&mut tally, EmittedImageTally::record_normal_image);
     let mut emission = ImageFileEmission::new(placement);
     for image in images {
         emission.stage(image, &mut record)?;
@@ -460,7 +460,7 @@ fn png_payload(len: usize, seed: u8) -> Vec<u8> {
 /// Identifies `reader` through Archive image discovery and returns it ready to stream.
 ///
 /// The payload can only be built by discovery, so the test goes through it exactly
-/// as the normal-image visitor does, with `limit` as the Image size limit.
+/// as the pipeline does, with `limit` as the Image size limit.
 fn streamed<'policy, 'reader>(
     reader: &'reader mut dyn Read,
     role: EmittedImageRole<'policy>,
@@ -468,37 +468,13 @@ fn streamed<'policy, 'reader>(
 ) -> StreamedImage<'policy, 'reader> {
     let source = ArchiveImageSource::named("word/media/streamed.bin");
     let discovered = identify_image(&source, reader, &ImageFormat::all_set(), limit);
-    let ArchiveImageDiscoveryOutcome::Accepted(pending) = discovered.outcome else {
-        panic!("a streamed test source should be accepted");
-    };
+    let pending = discovered
+        .image
+        .expect("a streamed test source should be accepted");
     StreamedImage {
         payload: pending.payload,
         format: pending.format,
         role,
-    }
-}
-
-/// Records the largest size `watched` reached on disk while this reader still had
-/// bytes left to give.
-///
-/// A streamed file grows while its source is still being read; a buffered one would
-/// only appear once the source was finished. Watching from inside the reader is what
-/// tells the two apart. The final end-of-file read is not watched, because by then
-/// every byte has been handed over and both strategies would show a whole file.
-struct DiskWatchingReader {
-    cursor: Cursor<Vec<u8>>,
-    watched: PathBuf,
-    largest_seen: u64,
-}
-
-impl Read for DiskWatchingReader {
-    /// Notes the watched file's current size before a read that still returns bytes.
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let unread = self.cursor.position() < self.cursor.get_ref().len() as u64;
-        if unread && let Ok(metadata) = fs::metadata(&self.watched) {
-            self.largest_seen = self.largest_seen.max(metadata.len());
-        }
-        self.cursor.read(buffer)
     }
 }
 
@@ -549,7 +525,7 @@ fn streamed_images_are_numbered_in_arrival_order_byte_for_byte() {
         png_payload(150_000, 3),
     ];
     let mut tally = EmittedImageTally::default();
-    let mut record = normal_image_recorder(&mut tally);
+    let mut record = tally_recorder(&mut tally, EmittedImageTally::record_normal_image);
 
     let mut emission = ImageFileEmission::new(&placement);
     for payload in &payloads {
@@ -588,11 +564,7 @@ fn streamed_image_is_written_while_its_source_is_still_being_read() {
     let placement = OutputPlacement::new(&temp_dir, "sample");
     let second = png_payload(300_000, 2);
     let mut first_reader = Cursor::new(png_payload(2_000, 1));
-    let mut second_reader = DiskWatchingReader {
-        cursor: Cursor::new(second.clone()),
-        watched: temp_dir.join("sample_2.png"),
-        largest_seen: 0,
-    };
+    let mut second_reader = DiskWatchingReader::new(second.clone(), temp_dir.join("sample_2.png"));
 
     let mut emission = ImageFileEmission::new(&placement);
     emission
@@ -617,10 +589,10 @@ fn streamed_image_is_written_while_its_source_is_still_being_read() {
         .expect("the second image should stream");
 
     assert!(
-        second_reader.largest_seen > 0,
+        second_reader.largest_seen() > 0,
         "the second file should have held bytes before its source was finished"
     );
-    assert!(second_reader.largest_seen < second.len() as u64);
+    assert!(second_reader.largest_seen() < second.len() as u64);
     assert_eq!(fs::read(temp_dir.join("sample_2.png")).unwrap(), second);
 }
 
@@ -719,7 +691,7 @@ fn streamed_source_running_short_while_numbering_leaves_no_gap() {
     let second = png_payload(150_000, 2);
     let fourth = png_payload(150_000, 4);
     let mut tally = EmittedImageTally::default();
-    let mut record = normal_image_recorder(&mut tally);
+    let mut record = tally_recorder(&mut tally, EmittedImageTally::record_normal_image);
 
     let mut emission = ImageFileEmission::new(&placement);
     for payload in [&first, &second] {
