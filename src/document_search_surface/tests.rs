@@ -5,10 +5,11 @@
 //! own behaviour is asserted against a declared surface with no disk behind it.
 //! Only the cases an operating system alone can settle are kept here: the two
 //! link kinds, the two link positions, the absent path, and the real
-//! `std::fs::read_dir` traversal mechanics (lazy descent, depth tracking, and
-//! unopenable directories). ADR-0031 adds one more: the file-name order the
-//! surface puts on both of its listings, which only means something against a
-//! filesystem that lists in another order.
+//! `std::fs::read_dir` traversal mechanics (lazy descent, depth bounds, depth
+//! tracking, and unopenable directories). ADR-0031 and ADR-0037 add one more:
+//! the file-name order the surface puts on both direct-only and recursive
+//! traversals, which only means something against a filesystem that lists in
+//! another order.
 //!
 //! One case is deliberately absent. An inspectable object that is neither a file
 //! nor a directory — a fifo or a socket — cannot be staged portably on Windows,
@@ -22,8 +23,12 @@ use crate::test_support::{
 use std::fs;
 
 /// Collects one whole traversal, so a test can assert on what it did not yield.
-fn traversed_paths(surface: &FilesystemSearchSurface, root: &Path) -> Vec<PathBuf> {
-    let mut traversal = surface.traverse(root);
+fn traversed_paths(
+    surface: &FilesystemSearchSurface,
+    root: &Path,
+    depth: TraversalDepth,
+) -> Vec<PathBuf> {
+    let mut traversal = surface.traverse(root, depth);
     let mut paths = Vec::new();
     while let Some(entry) = traversal.next_entry() {
         paths.push(
@@ -90,9 +95,12 @@ fn link_whose_target_is_gone_inspects_only_without_following() {
 fn requested_directory_link_is_followed_by_inspection_and_traversal() {
     let temp_dir = temp_test_dir("document-search-surface", "requested-directory-link");
     let target = temp_dir.join("target");
+    let nested_target = target.join("nested");
     let requested_link = temp_dir.join("requested-link");
-    fs::create_dir_all(&target).expect("link target should be creatable");
+    fs::create_dir_all(&nested_target).expect("link target should be creatable");
     fs::write(target.join("linked.docx"), []).expect("linked DOCX should be writable");
+    fs::write(nested_target.join("deeper.docx"), [])
+        .expect("nested linked DOCX should be writable");
     create_directory_link(&target, &requested_link);
 
     assert_eq!(
@@ -101,10 +109,30 @@ fn requested_directory_link_is_followed_by_inspection_and_traversal() {
             .expect("a requested directory link should inspect"),
         InspectedKind::Directory
     );
-    // Entries are named under the link the caller asked about, not under its target.
+    // Entries are named under the link the caller asked about, not under its
+    // target, in both direct-only and recursive traversals.
     assert_eq!(
-        traversed_paths(&FilesystemSearchSurface, &requested_link),
-        vec![requested_link.join("linked.docx")]
+        traversed_paths(
+            &FilesystemSearchSurface,
+            &requested_link,
+            TraversalDepth::DirectOnly,
+        ),
+        vec![
+            requested_link.join("linked.docx"),
+            requested_link.join("nested"),
+        ]
+    );
+    assert_eq!(
+        traversed_paths(
+            &FilesystemSearchSurface,
+            &requested_link,
+            TraversalDepth::Recursive,
+        ),
+        vec![
+            requested_link.join("linked.docx"),
+            requested_link.join("nested"),
+            requested_link.join("nested").join("deeper.docx"),
+        ]
     );
 
     remove_directory_link(&requested_link);
@@ -125,14 +153,17 @@ fn nested_directory_link_is_enumerated_but_not_descended_into() {
 
     // The link is yielded, its contents are not, and it does not enumerate as a
     // directory — which is what stops a traversal widening its scope through one.
-    let mut traversal = FilesystemSearchSurface.traverse(&requested_directory);
-    let entry = traversal
-        .next_entry()
-        .expect("the nested link should be enumerated")
-        .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
-    assert_eq!(entry.path(), nested_link);
-    assert!(!entry.is_directory());
-    assert!(traversal.next_entry().is_none());
+    for depth in [TraversalDepth::DirectOnly, TraversalDepth::Recursive] {
+        let mut traversal = FilesystemSearchSurface.traverse(&requested_directory, depth);
+        let entry = traversal
+            .next_entry()
+            .expect("the nested link should be enumerated")
+            .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+        assert_eq!(entry.path(), nested_link, "depth: {depth:?}");
+        assert_eq!(entry.depth(), 1, "depth: {depth:?}");
+        assert!(!entry.is_directory(), "depth: {depth:?}");
+        assert!(traversal.next_entry().is_none(), "depth: {depth:?}");
+    }
     assert_eq!(
         FilesystemSearchSurface
             .inspect(&nested_link)
@@ -172,14 +203,13 @@ fn nested_file_link_inspects_as_a_file() {
             .expect("a nested file link should inspect without following"),
         InspectedKind::Other
     );
-    assert_eq!(
-        FilesystemSearchSurface
-            .read_directory(&requested_directory)
-            .expect("the requested directory should list")
-            .collect::<io::Result<Vec<_>>>()
-            .expect("every entry should read"),
-        vec![linked_document.clone()]
-    );
+    for depth in [TraversalDepth::DirectOnly, TraversalDepth::Recursive] {
+        assert_eq!(
+            traversed_paths(&FilesystemSearchSurface, &requested_directory, depth),
+            vec![linked_document.clone()],
+            "depth: {depth:?}"
+        );
+    }
 
     remove_file_symlink(&linked_document);
     fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
@@ -201,7 +231,7 @@ fn file_name_order_folds_case_and_breaks_ties_by_exact_bytes() {
 }
 
 #[test]
-fn listing_and_traversal_both_yield_file_name_order() {
+fn direct_only_and_recursive_traversal_both_yield_file_name_order() {
     let temp_dir = temp_test_dir("document-search-surface", "file-name-order");
     let root = temp_dir.join("library");
     let nested = root.join("m");
@@ -216,16 +246,13 @@ fn listing_and_traversal_both_yield_file_name_order() {
         fs::write(nested.join(name), []).expect("nested DOCX should be writable");
     }
 
+    // DirectOnly stops at depth 1 and yields none of `nested`'s children.
     assert_eq!(
-        FilesystemSearchSurface
-            .read_directory(&root)
-            .expect("the directory should list")
-            .collect::<io::Result<Vec<_>>>()
-            .expect("every entry should read"),
+        traversed_paths(&FilesystemSearchSurface, &root, TraversalDepth::DirectOnly),
         ["a.docx", "B.docx", "c.docx", "m"].map(|name| root.join(name))
     );
     assert_eq!(
-        traversed_paths(&FilesystemSearchSurface, &root),
+        traversed_paths(&FilesystemSearchSurface, &root, TraversalDepth::Recursive),
         [
             root.join("a.docx"),
             root.join("B.docx"),
@@ -247,43 +274,60 @@ fn traversing_an_absent_path_or_regular_file_fails_once_at_depth_zero() {
     let regular_file = temp_dir.join("single.docx");
     fs::write(&regular_file, []).expect("regular file should be writable");
 
-    let mut absent_traversal = FilesystemSearchSurface.traverse(&absent);
-    let absent_failure = absent_traversal
-        .next_entry()
-        .expect("traversing an absent root should yield one failure")
-        .err()
-        .expect("traversing an absent root should fail");
-    assert_eq!(absent_failure.depth(), 0);
-    assert_eq!(absent_failure.path(), Some(absent.as_path()));
-    assert_eq!(absent_failure.error().kind(), io::ErrorKind::NotFound);
-    assert!(
-        !absent_failure
-            .error()
-            .to_string()
-            .contains(&absent.display().to_string()),
-        "traversal failure should carry the raw io::Error without repeating the path: {}",
-        absent_failure.error()
-    );
-    assert!(absent_traversal.next_entry().is_none());
+    for depth in [TraversalDepth::DirectOnly, TraversalDepth::Recursive] {
+        let mut absent_traversal = FilesystemSearchSurface.traverse(&absent, depth);
+        let absent_failure = absent_traversal
+            .next_entry()
+            .expect("traversing an absent root should yield one failure")
+            .err()
+            .expect("traversing an absent root should fail");
+        assert_eq!(absent_failure.depth(), 0, "depth: {depth:?}");
+        assert_eq!(
+            absent_failure.path(),
+            Some(absent.as_path()),
+            "depth: {depth:?}"
+        );
+        assert_eq!(
+            absent_failure.error().kind(),
+            io::ErrorKind::NotFound,
+            "depth: {depth:?}"
+        );
+        assert!(
+            !absent_failure
+                .error()
+                .to_string()
+                .contains(&absent.display().to_string()),
+            "traversal failure should carry the raw io::Error without repeating the path: {}",
+            absent_failure.error()
+        );
+        assert!(absent_traversal.next_entry().is_none(), "depth: {depth:?}");
 
-    let mut file_traversal = FilesystemSearchSurface.traverse(&regular_file);
-    let file_failure = file_traversal
-        .next_entry()
-        .expect("traversing a regular file root should yield one failure")
-        .err()
-        .expect("traversing a regular file root should fail");
-    assert_eq!(file_failure.depth(), 0);
-    assert_eq!(file_failure.path(), Some(regular_file.as_path()));
-    assert!(!file_failure.error().to_string().is_empty());
-    assert!(
-        !file_failure
-            .error()
-            .to_string()
-            .contains(&regular_file.display().to_string()),
-        "traversal failure should carry the raw io::Error without repeating the path: {}",
-        file_failure.error()
-    );
-    assert!(file_traversal.next_entry().is_none());
+        let mut file_traversal = FilesystemSearchSurface.traverse(&regular_file, depth);
+        let file_failure = file_traversal
+            .next_entry()
+            .expect("traversing a regular file root should yield one failure")
+            .err()
+            .expect("traversing a regular file root should fail");
+        assert_eq!(file_failure.depth(), 0, "depth: {depth:?}");
+        assert_eq!(
+            file_failure.path(),
+            Some(regular_file.as_path()),
+            "depth: {depth:?}"
+        );
+        assert!(
+            !file_failure.error().to_string().is_empty(),
+            "depth: {depth:?}"
+        );
+        assert!(
+            !file_failure
+                .error()
+                .to_string()
+                .contains(&regular_file.display().to_string()),
+            "traversal failure should carry the raw io::Error without repeating the path: {}",
+            file_failure.error()
+        );
+        assert!(file_traversal.next_entry().is_none(), "depth: {depth:?}");
+    }
 
     fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }
@@ -305,7 +349,7 @@ fn skip_current_dir_abandons_a_directory_without_opening_it_and_is_a_no_op_elsew
     fs::write(kept.join("kept.docx"), []).expect("kept file should be writable");
     fs::write(root.join("z.docx"), []).expect("trailing sibling should be writable");
 
-    let mut traversal = FilesystemSearchSurface.traverse(&root);
+    let mut traversal = FilesystemSearchSurface.traverse(&root, TraversalDepth::Recursive);
     // Calling skip_current_dir before the first entry must not drop the root.
     traversal.skip_current_dir();
 
@@ -359,7 +403,7 @@ fn recursive_traversal_tracks_depth_and_unwinds_to_shallower_siblings() {
     fs::write(branch.join("c-sibling.docx"), []).expect("depth-2 sibling should be writable");
     fs::write(root.join("d-tail.docx"), []).expect("depth-1 trailing file should be writable");
 
-    let mut traversal = FilesystemSearchSurface.traverse(&root);
+    let mut traversal = FilesystemSearchSurface.traverse(&root, TraversalDepth::Recursive);
     let mut observed = Vec::new();
     while let Some(entry_result) = traversal.next_entry() {
         let entry = entry_result
@@ -397,7 +441,7 @@ fn unopenable_nested_directory_reports_its_depth_and_continues_to_siblings() {
     fs::create_dir_all(&vanished).expect("nested directory should be creatable");
     fs::write(&sibling, []).expect("sibling file should be writable");
 
-    let mut traversal = FilesystemSearchSurface.traverse(&root);
+    let mut traversal = FilesystemSearchSurface.traverse(&root, TraversalDepth::Recursive);
     let first = traversal
         .next_entry()
         .expect("vanished directory should be enumerated first")
@@ -435,6 +479,66 @@ fn unopenable_nested_directory_reports_its_depth_and_continues_to_siblings() {
     assert_eq!(next.path(), sibling);
     assert_eq!(next.depth(), 1);
     assert!(!next.is_directory());
+    assert!(traversal.next_entry().is_none());
+
+    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
+}
+
+#[test]
+fn direct_only_traversal_reports_directories_without_opening_them() {
+    let temp_dir = temp_test_dir("document-search-surface", "direct-only-no-open");
+    let root = temp_dir.join("library");
+    let first_child_dir = root.join("a-child-dir");
+    let second_child_dir = root.join("c-child-dir");
+    let sibling_file = root.join("b-sibling.docx");
+    let trailing_file = root.join("d-tail.docx");
+    fs::create_dir_all(&first_child_dir).expect("first child directory should be creatable");
+    fs::create_dir_all(&second_child_dir).expect("second child directory should be creatable");
+    fs::write(first_child_dir.join("nested.docx"), []).expect("nested file should be writable");
+    fs::write(&sibling_file, []).expect("sibling file should be writable");
+    fs::write(second_child_dir.join("hidden.docx"), [])
+        .expect("second nested file should be writable");
+    fs::write(&trailing_file, []).expect("trailing file should be writable");
+
+    let mut traversal = FilesystemSearchSurface.traverse(&root, TraversalDepth::DirectOnly);
+
+    let first = traversal
+        .next_entry()
+        .expect("first child directory should be yielded")
+        .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+    assert_eq!(first.path(), first_child_dir);
+    assert_eq!(first.depth(), 1);
+    assert!(first.is_directory());
+
+    // Removing the directory without calling skip_current_dir proves DirectOnly
+    // never queued it to open on the next step.
+    fs::remove_dir_all(&first_child_dir).expect("unopened child directory should be removable");
+
+    let second = traversal
+        .next_entry()
+        .expect("sibling file should follow without trying to open the removed child directory")
+        .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+    assert_eq!(second.path(), sibling_file);
+    assert_eq!(second.depth(), 1);
+    assert!(!second.is_directory());
+
+    let third = traversal
+        .next_entry()
+        .expect("second child directory should be yielded")
+        .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+    assert_eq!(third.path(), second_child_dir);
+    assert_eq!(third.depth(), 1);
+    assert!(third.is_directory());
+    // Calling skip_current_dir under DirectOnly is a harmless no-op.
+    traversal.skip_current_dir();
+
+    let fourth = traversal
+        .next_entry()
+        .expect("trailing file should follow after skip_current_dir in DirectOnly mode")
+        .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+    assert_eq!(fourth.path(), trailing_file);
+    assert_eq!(fourth.depth(), 1);
+    assert!(!fourth.is_directory());
     assert!(traversal.next_entry().is_none());
 
     fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");

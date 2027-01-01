@@ -1,11 +1,12 @@
 //! The Document search surface — what Document discovery can observe about the world it searches.
 //!
 //! This seam sits between Document discovery and the world, so discovery can be
-//! tested against a declared surface with no disk behind it; ADR-0031 keeps the
-//! seam and this vocabulary. The vocabulary below is owned by this crate rather
-//! than borrowed from `std::fs` for a mechanical reason: `std::fs::Metadata`
-//! and `std::fs::DirEntry` have no public constructors, so a surface speaking
-//! those types could never be implemented by anything but the real filesystem.
+//! tested against a declared surface with no disk behind it; ADR-0031 and
+//! ADR-0037 keep the seam and this vocabulary. The vocabulary below is owned by
+//! this crate rather than borrowed from `std::fs` for a mechanical reason:
+//! `std::fs::Metadata` and `std::fs::DirEntry` have no public constructors, so a
+//! surface speaking those types could never be implemented by anything but the
+//! real filesystem.
 
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -23,7 +24,16 @@ pub(crate) enum InspectedKind {
     Other,
 }
 
-/// One entry yielded by a recursive traversal, before Document discovery inspects it.
+/// How far one directory traversal descends beneath its root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TraversalDepth {
+    /// Yields only direct children of the root without opening child subdirectories.
+    DirectOnly,
+    /// Descends depth-first into every non-link subdirectory beneath the root.
+    Recursive,
+}
+
+/// One entry yielded by a directory traversal, before Document discovery inspects it.
 ///
 /// `is_directory` is the traversal's own classification at enumeration time and
 /// may already be stale by the time the entry is inspected; that staleness is
@@ -65,7 +75,7 @@ impl TraversedEntry {
     }
 }
 
-/// A failure encountered part-way through a recursive traversal.
+/// A failure encountered part-way through a directory traversal.
 ///
 /// The depth is always known even when the path is not, which is what lets
 /// Document discovery attribute a pathless failure to the nearest confirmed parent.
@@ -97,7 +107,7 @@ impl TraversalFailure {
     }
 }
 
-/// One recursive traversal in progress.
+/// One directory traversal in progress.
 ///
 /// This is an object rather than an iterator because `skip_current_dir` mutates
 /// the traversal's own pending work: Document discovery calls it when an entry
@@ -107,13 +117,15 @@ pub(crate) trait DocumentSearchTraversal {
     /// Advances the traversal by one entry or failure, in encounter order.
     ///
     /// The real traversal encounters each directory's contents in
-    /// [`file_name_order`], after any failure to read one of its entries (ADR-0031).
+    /// [`file_name_order`], after any failure to read one of its entries (ADR-0031,
+    /// ADR-0037).
     fn next_entry(&mut self) -> Option<Result<TraversedEntry, TraversalFailure>>;
 
     /// Abandons descent into the directory most recently yielded without opening it.
     ///
-    /// Calling this after a non-directory entry, after a failure, or before any
-    /// entry has been yielded is a harmless no-op.
+    /// Calling this after a non-directory entry, after a failure, before any
+    /// entry has been yielded, or when the traversal depth is
+    /// [`TraversalDepth::DirectOnly`] is a harmless no-op.
     fn skip_current_dir(&mut self);
 }
 
@@ -134,21 +146,15 @@ pub(crate) trait DocumentSearchSurface {
     /// target is gone stays distinct from a path that is not there at all.
     fn inspect_without_following(&self, path: &Path) -> io::Result<InspectedKind>;
 
-    /// Lists what one directory directly contains.
+    /// Begins a traversal of one directory at `depth`, excluding the root itself.
     ///
-    /// The outer failure is a failure to open the directory; an inner failure is a
-    /// failure to read one of its entries, and the entry it belonged to is unknown.
-    /// The real surface yields entry failures first and then the entries in
-    /// [`file_name_order`], the same order its traversal uses (ADR-0031).
-    fn read_directory<'surface>(
-        &'surface self,
-        path: &Path,
-    ) -> io::Result<Box<dyn Iterator<Item = io::Result<PathBuf>> + 'surface>>;
-
-    /// Begins a recursive traversal of one directory, excluding the root itself.
+    /// The real surface yields each directory's entry failures first and then
+    /// its entries in [`file_name_order`] across both [`TraversalDepth::DirectOnly`]
+    /// and [`TraversalDepth::Recursive`] (ADR-0031, ADR-0037).
     fn traverse<'surface>(
         &'surface self,
         root: &Path,
+        depth: TraversalDepth,
     ) -> Box<dyn DocumentSearchTraversal + 'surface>;
 }
 
@@ -177,22 +183,12 @@ impl DocumentSearchSurface for FilesystemSearchSurface {
         std::fs::symlink_metadata(path).map(|metadata| Self::kind_of(&metadata))
     }
 
-    fn read_directory<'surface>(
-        &'surface self,
-        path: &Path,
-    ) -> io::Result<Box<dyn Iterator<Item = io::Result<PathBuf>> + 'surface>> {
-        let entries = read_sorted_directory(path, 1)?;
-        Ok(Box::new(entries.into_iter().map(|entry| match entry {
-            Ok(entry) => Ok(entry.into_path()),
-            Err(failure) => Err(failure.error),
-        })))
-    }
-
     fn traverse<'surface>(
         &'surface self,
         root: &Path,
+        depth: TraversalDepth,
     ) -> Box<dyn DocumentSearchTraversal + 'surface> {
-        Box::new(FilesystemTraversal::new(root))
+        Box::new(FilesystemTraversal::new(root, depth))
     }
 }
 
@@ -225,8 +221,8 @@ fn read_sorted_directory(
             Err(error) => Err(TraversalFailure::new(child_depth, None, error)),
         })
         .collect();
-    // Failures first, before entries ordered by file name, so both direct
-    // listings and recursive traversals agree. `sort_by` is stable, so
+    // Failures first, before entries ordered by file name, across both direct-only
+    // and recursive traversals (ADR-0031, ADR-0037). `sort_by` is stable, so
     // failures keep their relative order.
     entries.sort_by(|a, b| match (a, b) {
         (Ok(a), Ok(b)) => path_name_order(a.path(), b.path()),
@@ -265,20 +261,24 @@ fn path_name_order(a: &Path, b: &Path) -> Ordering {
     )
 }
 
-/// The recursive traversal [`FilesystemSearchSurface`] performs over `std::fs::read_dir`.
+/// The directory traversal [`FilesystemSearchSurface`] performs over `std::fs::read_dir`.
 ///
-/// Descent into a yielded directory is deferred until the next call to
-/// [`DocumentSearchTraversal::next_entry`], so [`DocumentSearchTraversal::skip_current_dir`]
-/// can cancel it before `std::fs::read_dir` is ever called on an abandoned directory.
+/// Under [`TraversalDepth::DirectOnly`], child directories are never queued or
+/// opened. Under [`TraversalDepth::Recursive`], descent into a yielded directory
+/// is deferred until the next call to [`DocumentSearchTraversal::next_entry`], so
+/// [`DocumentSearchTraversal::skip_current_dir`] can cancel it before
+/// `std::fs::read_dir` is ever called on an abandoned directory.
 struct FilesystemTraversal {
+    depth: TraversalDepth,
     frames: Vec<std::vec::IntoIter<Result<TraversedEntry, TraversalFailure>>>,
     pending_dir: Option<(PathBuf, usize)>,
 }
 
 impl FilesystemTraversal {
     /// Starts a traversal queued to open `root` at depth zero on the first step.
-    fn new(root: &Path) -> Self {
+    fn new(root: &Path, depth: TraversalDepth) -> Self {
         Self {
+            depth,
             frames: Vec::new(),
             pending_dir: Some((root.to_path_buf(), 0)),
         }
@@ -302,7 +302,8 @@ impl DocumentSearchTraversal for FilesystemTraversal {
 
         while let Some(frame) = self.frames.last_mut() {
             if let Some(item) = frame.next() {
-                if let Ok(ref entry) = item
+                if self.depth == TraversalDepth::Recursive
+                    && let Ok(ref entry) = item
                     && entry.is_directory()
                 {
                     self.pending_dir = Some((entry.path().to_path_buf(), entry.depth()));

@@ -898,19 +898,70 @@ fn select_documents_attributes_a_pathless_failure_to_the_nearest_known_directory
 #[test]
 fn select_documents_reports_an_unreadable_directory_entry_and_keeps_listing() {
     // Opening a directory succeeded, so the failure has no path of its own and is
-    // attributed to the directory being listed. The entries after it still count.
+    // attributed to the directory being listed. The entries after it still count,
+    // in both flat and recursive traversals.
     let surface = InMemorySearchSurface::new()
         .with_unreadable_entry("root")
         .with_file("root/book.docx");
 
-    let (selected, observer) = select_against(&surface, &["root"], false);
+    for recursive in [false, true] {
+        let (selected, observer) = select_against(&surface, &["root"], recursive);
 
-    assert_eq!(selected.len(), 1);
+        assert_eq!(
+            selected_paths(&selected),
+            [Path::new("root/book.docx")],
+            "recursive: {recursive}"
+        );
+        assert!(
+            matches!(
+                observer.selection_diagnostics().as_slice(),
+                [ExtractionRunObservation::DocumentDiscoveryFailed { path, detail }]
+                    if path == Path::new("root") && !detail.is_empty()
+            ),
+            "recursive: {recursive}"
+        );
+    }
+}
+
+/// Verifies an unreadable entry inside a nested subdirectory is attributed to that subdirectory.
+#[test]
+fn select_documents_reports_an_unreadable_nested_directory_entry_and_keeps_traversing() {
+    let surface = InMemorySearchSurface::new()
+        .with_directory("root")
+        .with_unreadable_entry("root/nested")
+        .with_file("root/nested/book.docx")
+        .with_file("root/sibling.docx");
+
+    let (selected, observer) = select_against(&surface, &["root"], true);
+
+    assert_eq!(
+        selected_paths(&selected),
+        [
+            Path::new("root/nested/book.docx"),
+            Path::new("root/sibling.docx"),
+        ]
+    );
     assert!(matches!(
         observer.selection_diagnostics().as_slice(),
         [ExtractionRunObservation::DocumentDiscoveryFailed { path, detail }]
-            if path == Path::new("root") && !detail.is_empty()
+            if path == Path::new("root/nested") && !detail.is_empty()
     ));
+}
+
+/// Verifies abandoning a stale directory also drops any unreadable entry beneath it.
+#[test]
+fn select_documents_abandons_an_unreadable_entry_inside_a_stale_directory() {
+    let surface = InMemorySearchSurface::new()
+        .with_directory("root")
+        .with_stale_directory("root/stale", InspectedKind::File)
+        .with_unreadable_entry("root/stale")
+        .with_file("root/stale/hidden.docx")
+        .with_file("root/sibling.docx");
+
+    let (selected, observer) = select_against(&surface, &["root"], true);
+
+    assert_eq!(selected_paths(&selected), [Path::new("root/sibling.docx")]);
+    assert!(observer.selection_diagnostics().is_empty());
 }
 
 #[test]
@@ -1099,8 +1150,7 @@ fn epub_only_selection_diagnoses_a_requested_docx_once_when_its_directory_is_als
 /// The DOCX is sighted twice: once through the requested directory and once as
 /// the file the user named. Selecting it twice used to extract it twice and write
 /// a second copy of every image under collision suffixes. Both recursion settings
-/// are covered because they reach the directory's files through different branches
-/// of Document discovery.
+/// are covered to pin both direct-only and recursive directory traversal.
 #[test]
 fn select_documents_selects_a_docx_once_when_its_directory_is_also_requested() {
     let surface = InMemorySearchSurface::new()
