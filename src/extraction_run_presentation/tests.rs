@@ -8,9 +8,10 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use crate::document_extraction::ApplicableOutcomeFacts;
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
-use crate::extraction_run_observation::{ConversionFacts, ExtractionRunOutcomeAccumulator};
+use crate::extraction_run_observation::{
+    ApplicableOutcomeFacts, ConversionFacts, ExtractionRunOutcomeAccumulator,
+};
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
 use crate::test_support::{CliFlagVerifier, MINIMAL_PNG, temp_test_dir, write_docx};
@@ -78,7 +79,7 @@ fn produced_outcome(
     }
 
     let mut accumulator = ExtractionRunOutcomeAccumulator::new(
-        ApplicableOutcomeFacts::fabricated(
+        ApplicableOutcomeFacts::new(
             conversion.is_some(),
             gif_routing.map(|(_, destination)| destination),
         ),
@@ -469,7 +470,7 @@ fn document_warnings_render_exact_wording_prefix_path_stderr_and_suspend_progres
 /// `failed` failed documents, through the accumulator as production does.
 fn outcome_with_failures(documents_with_output: usize, failed: usize) -> ExtractionRunOutcome {
     let mut accumulator =
-        ExtractionRunOutcomeAccumulator::new(ApplicableOutcomeFacts::fabricated(false, None), None);
+        ExtractionRunOutcomeAccumulator::new(ApplicableOutcomeFacts::new(false, None), None);
     for _ in 0..documents_with_output {
         let mut tally = EmittedImageTally::default();
         tally.record_normal_image(TallyRole::Preserved);
@@ -513,7 +514,7 @@ fn no_output_summary_appends_failed_documents() {
 #[test]
 fn conversion_and_gif_summary_appends_failed_documents() {
     let mut accumulator = ExtractionRunOutcomeAccumulator::new(
-        ApplicableOutcomeFacts::fabricated(true, Some(PathBuf::from("gifs"))),
+        ApplicableOutcomeFacts::new(true, Some(PathBuf::from("gifs"))),
         None,
     );
     let mut tally = EmittedImageTally::default();

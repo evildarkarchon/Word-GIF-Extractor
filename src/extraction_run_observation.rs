@@ -15,14 +15,15 @@
 //! the Extraction run and Extraction run presentation all depend on this module,
 //! and it depends on none of them.
 //!
-//! The outward dependencies are Document extraction ([`ApplicableOutcomeFacts`])
-//! and the leaf modules `document_extraction_warning` and `emitted_image_tally`.
-//! A [`DocumentExtractionWarning`] is a structured fact transported here without
+//! The only outward crate dependencies are the two leaf modules
+//! `document_extraction_warning` and `emitted_image_tally`. A
+//! [`DocumentExtractionWarning`] is a structured fact transported here without
 //! terminal wording, which belongs to Extraction run presentation, and
-//! [`ExtractionRunOutcomeAccumulator`] folds each document's
-//! [`EmittedImageTally`] directly. Document extraction never observes a run, and
-//! neither leaf module imports anything from the Image write pipeline, so no
-//! edge can close a cycle (ADR-0017, as amended by ADR-0035 and ADR-0036).
+//! [`ExtractionRunOutcomeAccumulator`] is seeded with [`ApplicableOutcomeFacts`]
+//! built by the Extraction run directly from `ImageWritePolicy` and folds each
+//! document's [`EmittedImageTally`] directly. Neither leaf module imports
+//! anything from Document extraction or the Image write pipeline, so no edge can
+//! close a cycle (ADR-0017, as amended by ADR-0035 and ADR-0036).
 //!
 //! # What is deliberately absent
 //!
@@ -35,9 +36,33 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use crate::document_extraction::ApplicableOutcomeFacts;
 use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::EmittedImageTally;
+
+/// Which optional fact groups an eventual Extraction run outcome may carry.
+///
+/// The value says only that much, plus where routed GIFs go when routing applies:
+/// it carries no counts, no terminal wording, and no outcome classification. It
+/// owns its destination rather than borrowing it, so it carries no lifetime.
+#[derive(Debug)]
+pub(crate) struct ApplicableOutcomeFacts {
+    conversion: bool,
+    gif_destination: Option<PathBuf>,
+}
+
+impl ApplicableOutcomeFacts {
+    /// Builds the facts from whether conversion is configured and where routed GIFs go.
+    ///
+    /// Whether conversion applies and where routed GIFs go are independent facts
+    /// with no invariant between them. Production reads both directly from
+    /// `ImageWritePolicy` when an Extraction run begins (ADR-0036).
+    pub(crate) fn new(conversion: bool, gif_destination: Option<PathBuf>) -> Self {
+        Self {
+            conversion,
+            gif_destination,
+        }
+    }
+}
 
 /// Scope of the Document discovery phase reported in the observation stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,10 +292,10 @@ pub(crate) struct ExtractionRunOutcomeAccumulator {
 impl ExtractionRunOutcomeAccumulator {
     /// Seeds accumulation with only the fact groups the run's workflow permits.
     ///
-    /// The seed comes from Document extraction's report rather than from the
-    /// Image write policy that owns those facts: naming that policy here would
-    /// give this module a second outward edge, to the Image write pipeline,
-    /// which is the edge ADR-0017 keeps out of this module.
+    /// The Extraction run builds [`ApplicableOutcomeFacts`] directly from
+    /// `ImageWritePolicy` when the run begins (ADR-0036). Taking that seed here
+    /// rather than `ImageWritePolicy` keeps the Image write pipeline out of this
+    /// module's dependencies (ADR-0017).
     ///
     /// `rejected_inputs` is the count Document selection returned. It is a seed
     /// rather than something folded, because selection has finished, and every
@@ -282,8 +307,8 @@ impl ExtractionRunOutcomeAccumulator {
         Self {
             tally: EmittedImageTally::default(),
             documents_with_output: 0,
-            conversion_applicable: applicable.is_conversion_applicable(),
-            gif_destination: applicable.into_gif_destination(),
+            conversion_applicable: applicable.conversion,
+            gif_destination: applicable.gif_destination,
             failed_documents: 0,
             rejected_inputs,
         }

@@ -9,7 +9,8 @@ use crate::extraction_run_observation::{DocumentDiscoveryScope, ProducedOutput};
 use crate::image_format::ImageFormat;
 use crate::test_support::{
     DeclaredEpubDeclarations, InMemorySearchSurface, RecordingRunObserver,
-    SilentExtractionRunObserver, no_fallback_directory, temp_test_dir, write_epub_document,
+    SilentExtractionRunObserver, no_fallback_directory, temp_test_dir, valid_png, write_docx,
+    write_epub_document,
 };
 use clap::Parser;
 use std::collections::BTreeMap;
@@ -58,8 +59,9 @@ fn assert_single_terminal_observation(
 ///
 /// Only per-document extraction is scripted here. Cover intent and the
 /// Applicable outcome facts reach the inner function as values the test seeds
-/// directly, just as `run` reads them from Document extraction before the inner
-/// function starts (ADR-0018). Each scripted outcome can be taken once.
+/// directly, just as `run` derives them from the request's unpacked policies
+/// before the inner function starts (ADR-0018, as amended by ADR-0036). Each
+/// scripted outcome can be taken once.
 /// Extracting a path twice, or a path nobody scripted, panics: that is what turns
 /// the request's "consumed exactly once" into something a test enforces, since
 /// ownership alone guarantees one move per handoff but not one per path.
@@ -120,12 +122,11 @@ impl ScriptedDocumentExtraction {
 
 /// Returns the Applicable outcome facts a run with no image flags gets: no conversion, no GIF routing.
 ///
-/// These are what Document extraction reports from the default Image write
-/// policy, which
-/// `document_extraction::tests::reports_cover_intent_and_applicable_outcome_facts_from_its_policies`
-/// pins against real policies.
+/// These are what `run` derives from the default Image write policy, which
+/// `run_omits_optional_outcome_facts_when_no_policy_flags_are_set` pins against
+/// real policies.
 fn default_applicable_outcome_facts() -> ApplicableOutcomeFacts {
-    ApplicableOutcomeFacts::fabricated(false, None)
+    ApplicableOutcomeFacts::new(false, None)
 }
 
 /// Returns the tally of a document that wrote `count` normal images as extracted.
@@ -184,8 +185,8 @@ fn failed(facts: DocumentExtractionFacts, cause: &str) -> DocumentExtractionOutc
 /// observations interleave exactly as the two modules produce them together.
 /// Inputs carry no output directory and no EPUB filter: placement is consumed
 /// only by extraction, which is scripted here. `cover_only` and
-/// `applicable_outcome_facts` are seeded as the values `run` would have read
-/// from Document extraction.
+/// `applicable_outcome_facts` are seeded as the values `run` derives from the
+/// request's policies.
 fn run_scripted(
     inputs: &[&str],
     recursive: bool,
@@ -695,7 +696,7 @@ fn requested_conversion_retains_valid_zero_totals() {
         &["matching.docx"],
         false,
         false,
-        ApplicableOutcomeFacts::fabricated(true, None),
+        ApplicableOutcomeFacts::new(true, None),
         &surface,
         &DeclaredEpubDeclarations::new(),
         &mut document_extraction,
@@ -785,6 +786,125 @@ fn epub_identity_is_consistent_across_normal_and_cover_runs() {
     );
 }
 
+/// Verifies real conversion and GIF-routing policies reach `ExtractionRunOutcome`.
+///
+/// Replaces the deleted white-box policy test in `document_extraction::tests`
+/// by driving `extraction_run::run` with real intake policies (ADR-0036).
+#[test]
+fn run_wires_conversion_and_gif_routing_policies_into_outcome() {
+    let temp_dir = temp_test_dir("run", "conversion-and-gif-routing-policies");
+    fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
+    let input_path = temp_dir.join("sample.docx");
+    let output_dir = temp_dir.join("output");
+    let gif_dir = temp_dir.join("gifs");
+    let png_bytes = valid_png();
+    write_docx(
+        &input_path,
+        &[
+            ("word/media/photo.png", png_bytes.as_slice()),
+            ("word/media/clip.gif", b"GIF89a"),
+        ],
+    );
+    let request = prepare_request(vec![
+        "test".to_string(),
+        input_path.to_string_lossy().into_owned(),
+        "--output".to_string(),
+        output_dir.to_string_lossy().into_owned(),
+        "--convert".to_string(),
+        "jpg".to_string(),
+        "--gif-output".to_string(),
+        gif_dir.to_string_lossy().into_owned(),
+    ]);
+    let mut observer = RecordingRunObserver::default();
+
+    let outcome = run(request, &mut observer);
+    let output = produced(&outcome);
+    let gif_routing = output
+        .gif_routing()
+        .expect("configured GIF routing should reach the outcome");
+
+    assert_eq!(output.output_kind(), ExtractionOutputKind::Images);
+    assert_eq!(output.emitted_images(), 2);
+    assert_eq!(output.documents_with_output(), 1);
+    assert_eq!(output.conversion(), Some(&ConversionFacts::new(1, 0)));
+    assert_eq!(gif_routing.routed_gifs(), 1);
+    assert_eq!(gif_routing.destination(), gif_dir);
+    assert_eq!(outcome.failed_documents(), None);
+    assert_eq!(outcome.rejected_inputs(), None);
+    assert_single_terminal_observation(&observer, &outcome);
+}
+
+/// Verifies a real cover-only policy classifies the outcome as covers with no optional facts.
+#[test]
+fn run_wires_cover_only_policy_into_outcome() {
+    let temp_dir = temp_test_dir("run", "cover-only-policy");
+    fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
+    let input_path = temp_dir.join("book.epub");
+    let output_dir = temp_dir.join("output");
+    write_epub_document(
+        &input_path,
+        "Test Creator",
+        "Covered Book",
+        Some(("cover.jpg", b"\xFF\xD8\xFFcover", true)),
+    );
+    let request = prepare_request(vec![
+        "test".to_string(),
+        input_path.to_string_lossy().into_owned(),
+        "--output".to_string(),
+        output_dir.to_string_lossy().into_owned(),
+        "--cover-only".to_string(),
+    ]);
+    let mut observer = RecordingRunObserver::default();
+
+    let outcome = run(request, &mut observer);
+    let output = produced(&outcome);
+
+    assert_eq!(output.output_kind(), ExtractionOutputKind::Covers);
+    assert_eq!(output.emitted_images(), 1);
+    assert_eq!(output.documents_with_output(), 1);
+    assert!(output.conversion().is_none());
+    assert!(output.gif_routing().is_none());
+    assert_eq!(outcome.failed_documents(), None);
+    assert_eq!(outcome.rejected_inputs(), None);
+    assert_single_terminal_observation(&observer, &outcome);
+}
+
+/// Verifies a real default no-flags run omits conversion and GIF-routing facts from the outcome.
+#[test]
+fn run_omits_optional_outcome_facts_when_no_policy_flags_are_set() {
+    let temp_dir = temp_test_dir("run", "default-no-flags-policy");
+    fs::create_dir_all(&temp_dir).expect("temporary directory should be creatable");
+    let input_path = temp_dir.join("sample.docx");
+    let output_dir = temp_dir.join("output");
+    let png_bytes = valid_png();
+    write_docx(
+        &input_path,
+        &[
+            ("word/media/photo.png", png_bytes.as_slice()),
+            ("word/media/clip.gif", b"GIF89a"),
+        ],
+    );
+    let request = prepare_request(vec![
+        "test".to_string(),
+        input_path.to_string_lossy().into_owned(),
+        "--output".to_string(),
+        output_dir.to_string_lossy().into_owned(),
+    ]);
+    let mut observer = RecordingRunObserver::default();
+
+    let outcome = run(request, &mut observer);
+    let output = produced(&outcome);
+
+    assert_eq!(output.output_kind(), ExtractionOutputKind::Images);
+    assert_eq!(output.emitted_images(), 2);
+    assert_eq!(output.documents_with_output(), 1);
+    assert!(output.conversion().is_none());
+    assert!(output.gif_routing().is_none());
+    assert_eq!(outcome.failed_documents(), None);
+    assert_eq!(outcome.rejected_inputs(), None);
+    assert_single_terminal_observation(&observer, &outcome);
+}
+
 /// Verifies a failed document's partial facts are kept and later documents still run.
 #[test]
 fn run_retains_partial_facts_and_continues_after_document_failure() {
@@ -817,7 +937,7 @@ fn run_retains_partial_facts_and_continues_after_document_failure() {
         &["failing.docx", "succeeding.docx"],
         false,
         false,
-        ApplicableOutcomeFacts::fabricated(false, Some(PathBuf::from("blocked-gifs"))),
+        ApplicableOutcomeFacts::new(false, Some(PathBuf::from("blocked-gifs"))),
         &surface,
         &DeclaredEpubDeclarations::new(),
         &mut document_extraction,
