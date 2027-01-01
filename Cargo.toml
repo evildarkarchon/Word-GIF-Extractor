@@ -23,7 +23,6 @@ image = {version = "0.25", default-features = false, features = [
 ]}
 indicatif = "0.18.3"
 percent-encoding = "2.3"
-walkdir = "2.5.0"
 webp = "0.3"
 zip = {version = "9.6.0", default-features = false, features = ["deflate"]}
 

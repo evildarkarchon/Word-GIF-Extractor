@@ -1,12 +1,14 @@
 //! Conformance tests for the real Document search surface.
 //!
-//! Their subject is that [`FilesystemSearchSurface`] reports what `std::fs` and
-//! `walkdir` report, not that Document selection selects correctly — selection's
+//! Their subject is that [`FilesystemSearchSurface`] reports what `std::fs`
+//! reports, not that Document selection selects correctly — selection's
 //! own behaviour is asserted against a declared surface with no disk behind it.
 //! Only the cases an operating system alone can settle are kept here: the two
-//! link kinds, the two link positions, and the absent path. ADR-0031
-//! adds one more: the file-name order the surface puts on both of its listings,
-//! which only means something against a filesystem that lists in another order.
+//! link kinds, the two link positions, the absent path, and the real
+//! `std::fs::read_dir` traversal mechanics (lazy descent, depth tracking, and
+//! unopenable directories). ADR-0031 adds one more: the file-name order the
+//! surface puts on both of its listings, which only means something against a
+//! filesystem that lists in another order.
 //!
 //! One case is deliberately absent. An inspectable object that is neither a file
 //! nor a directory — a fifo or a socket — cannot be staged portably on Windows,
@@ -233,6 +235,207 @@ fn listing_and_traversal_both_yield_file_name_order() {
             nested.join("y.docx"),
         ]
     );
+
+    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
+}
+
+#[test]
+fn traversing_an_absent_path_or_regular_file_fails_once_at_depth_zero() {
+    let temp_dir = temp_test_dir("document-search-surface", "unopenable-roots");
+    fs::create_dir_all(&temp_dir).expect("temporary test directory should be creatable");
+    let absent = temp_dir.join("missing");
+    let regular_file = temp_dir.join("single.docx");
+    fs::write(&regular_file, []).expect("regular file should be writable");
+
+    let mut absent_traversal = FilesystemSearchSurface.traverse(&absent);
+    let absent_failure = absent_traversal
+        .next_entry()
+        .expect("traversing an absent root should yield one failure")
+        .err()
+        .expect("traversing an absent root should fail");
+    assert_eq!(absent_failure.depth(), 0);
+    assert_eq!(absent_failure.path(), Some(absent.as_path()));
+    assert_eq!(absent_failure.error().kind(), io::ErrorKind::NotFound);
+    assert!(
+        !absent_failure
+            .error()
+            .to_string()
+            .contains(&absent.display().to_string()),
+        "traversal failure should carry the raw io::Error without repeating the path: {}",
+        absent_failure.error()
+    );
+    assert!(absent_traversal.next_entry().is_none());
+
+    let mut file_traversal = FilesystemSearchSurface.traverse(&regular_file);
+    let file_failure = file_traversal
+        .next_entry()
+        .expect("traversing a regular file root should yield one failure")
+        .err()
+        .expect("traversing a regular file root should fail");
+    assert_eq!(file_failure.depth(), 0);
+    assert_eq!(file_failure.path(), Some(regular_file.as_path()));
+    assert!(!file_failure.error().to_string().is_empty());
+    assert!(
+        !file_failure
+            .error()
+            .to_string()
+            .contains(&regular_file.display().to_string()),
+        "traversal failure should carry the raw io::Error without repeating the path: {}",
+        file_failure.error()
+    );
+    assert!(file_traversal.next_entry().is_none());
+
+    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
+}
+
+#[test]
+fn skip_current_dir_abandons_a_directory_without_opening_it_and_is_a_no_op_elsewhere() {
+    let temp_dir = temp_test_dir("document-search-surface", "skip-current-dir");
+    let root = temp_dir.join("library");
+    let skipped = root.join("b-skipped");
+    let skipped_deep = skipped.join("deeper");
+    let stale_removed = root.join("c-stale");
+    let kept = root.join("d-kept");
+    fs::create_dir_all(&skipped_deep).expect("skipped subtree should be creatable");
+    fs::create_dir_all(&stale_removed).expect("stale directory should be creatable");
+    fs::create_dir_all(&kept).expect("kept directory should be creatable");
+    fs::write(root.join("a.docx"), []).expect("root file should be writable");
+    fs::write(skipped.join("inside.docx"), []).expect("skipped file should be writable");
+    fs::write(skipped_deep.join("leaf.docx"), []).expect("deep skipped file should be writable");
+    fs::write(kept.join("kept.docx"), []).expect("kept file should be writable");
+    fs::write(root.join("z.docx"), []).expect("trailing sibling should be writable");
+
+    let mut traversal = FilesystemSearchSurface.traverse(&root);
+    // Calling skip_current_dir before the first entry must not drop the root.
+    traversal.skip_current_dir();
+
+    let mut yielded = Vec::new();
+    while let Some(entry_result) = traversal.next_entry() {
+        let entry = entry_result
+            .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+        let path = entry.into_path();
+        if path == root.join("a.docx") {
+            // Skipping after a non-directory entry is a harmless no-op.
+            traversal.skip_current_dir();
+        } else if path == skipped {
+            traversal.skip_current_dir();
+        } else if path == stale_removed {
+            // Removing the directory before skipping proves skip_current_dir
+            // cancels descent before std::fs::read_dir is ever called.
+            fs::remove_dir(&stale_removed).expect("unopened directory should be removable");
+            traversal.skip_current_dir();
+        }
+        yielded.push(path);
+    }
+
+    assert_eq!(
+        yielded,
+        vec![
+            root.join("a.docx"),
+            skipped,
+            stale_removed,
+            kept.clone(),
+            kept.join("kept.docx"),
+            root.join("z.docx"),
+        ]
+    );
+
+    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
+}
+
+#[test]
+fn recursive_traversal_tracks_depth_and_unwinds_to_shallower_siblings() {
+    let temp_dir = temp_test_dir("document-search-surface", "depth-unwinding");
+    let root = temp_dir.join("library");
+    let branch = root.join("b-branch");
+    let nested_empty = branch.join("a-empty");
+    let deep = branch.join("b-deep");
+    let root_empty = root.join("c-empty");
+    fs::create_dir_all(&nested_empty).expect("nested empty directory should be creatable");
+    fs::create_dir_all(&deep).expect("deep directory should be creatable");
+    fs::create_dir_all(&root_empty).expect("root empty directory should be creatable");
+    fs::write(root.join("a.docx"), []).expect("root file should be writable");
+    fs::write(deep.join("leaf.docx"), []).expect("depth-3 file should be writable");
+    fs::write(branch.join("c-sibling.docx"), []).expect("depth-2 sibling should be writable");
+    fs::write(root.join("d-tail.docx"), []).expect("depth-1 trailing file should be writable");
+
+    let mut traversal = FilesystemSearchSurface.traverse(&root);
+    let mut observed = Vec::new();
+    while let Some(entry_result) = traversal.next_entry() {
+        let entry = entry_result
+            .unwrap_or_else(|failure| panic!("traversal should not fail: {:?}", failure.error()));
+        observed.push((
+            entry.path().to_path_buf(),
+            entry.depth(),
+            entry.is_directory(),
+        ));
+    }
+
+    assert_eq!(
+        observed,
+        vec![
+            (root.join("a.docx"), 1, false),
+            (branch.clone(), 1, true),
+            (nested_empty, 2, true),
+            (deep.clone(), 2, true),
+            (deep.join("leaf.docx"), 3, false),
+            (branch.join("c-sibling.docx"), 2, false),
+            (root_empty, 1, true),
+            (root.join("d-tail.docx"), 1, false),
+        ]
+    );
+
+    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
+}
+
+#[test]
+fn unopenable_nested_directory_reports_its_depth_and_continues_to_siblings() {
+    let temp_dir = temp_test_dir("document-search-surface", "nested-open-failure");
+    let root = temp_dir.join("library");
+    let vanished = root.join("a-vanished");
+    let sibling = root.join("b-sibling.docx");
+    fs::create_dir_all(&vanished).expect("nested directory should be creatable");
+    fs::write(&sibling, []).expect("sibling file should be writable");
+
+    let mut traversal = FilesystemSearchSurface.traverse(&root);
+    let first = traversal
+        .next_entry()
+        .expect("vanished directory should be enumerated first")
+        .unwrap_or_else(|failure| {
+            panic!("root enumeration should not fail: {:?}", failure.error())
+        });
+    assert_eq!(first.path(), vanished);
+    assert_eq!(first.depth(), 1);
+    assert!(first.is_directory());
+
+    // Remove the directory before the next step opens it lazily.
+    fs::remove_dir(&vanished).expect("unopened directory should be removable");
+
+    let failure = traversal
+        .next_entry()
+        .expect("descending into the removed directory should yield a failure")
+        .err()
+        .expect("descending into the removed directory should fail");
+    assert_eq!(failure.depth(), 1);
+    assert_eq!(failure.path(), Some(vanished.as_path()));
+    assert_eq!(failure.error().kind(), io::ErrorKind::NotFound);
+    assert!(
+        !failure
+            .error()
+            .to_string()
+            .contains(&vanished.display().to_string()),
+        "nested failure should carry the raw io::Error without repeating the path: {}",
+        failure.error()
+    );
+
+    let next = traversal
+        .next_entry()
+        .expect("traversal should continue to later siblings after a nested open failure")
+        .unwrap_or_else(|failure| panic!("sibling entry should not fail: {:?}", failure.error()));
+    assert_eq!(next.path(), sibling);
+    assert_eq!(next.depth(), 1);
+    assert!(!next.is_directory());
+    assert!(traversal.next_entry().is_none());
 
     fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }
