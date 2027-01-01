@@ -6,10 +6,10 @@ use crate::document_search_surface::FilesystemSearchSurface;
 use crate::document_selection::{DocumentSelectionOptions, EpubFilter, select_documents};
 use crate::epub_declarations::EpubFileDeclarations;
 use crate::image_format::ImageFormat;
-use crate::image_write_pipeline::{ImageWritePipeline, ImageWritePolicy};
+use crate::image_write_pipeline::ImageWritePolicy;
 use crate::test_support::{
-    SilentExtractionRunObserver, file_names_in, pipeline_accepting, temp_test_dir, write_docx,
-    write_epub_fixture, write_epub_image, write_epub_with_resources,
+    SilentExtractionRunObserver, file_names_in, temp_test_dir, write_docx, write_epub_fixture,
+    write_epub_image, write_epub_with_resources,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -23,6 +23,11 @@ fn conversion_policy(target: ConversionTarget) -> ConversionPolicy {
         lossless: false,
     })
     .expect("test conversion policy should be valid")
+}
+
+/// Builds an Image write policy that accepts `formats` and does nothing else.
+fn policy_accepting(formats: impl IntoIterator<Item = ImageFormat>) -> ImageWritePolicy {
+    ImageWritePolicy::new(formats.into_iter().collect(), None, None)
 }
 
 /// Returns the document's normal-image and cover totals, which together say what its output was for.
@@ -61,41 +66,6 @@ fn select_one_document(input_path: &Path, output_dir: &Path) -> SelectedDocument
     .expect("document fixture should be selected")
 }
 
-/// Verifies the cover intent and Applicable outcome facts Document extraction reports from its policies.
-///
-/// Pins both report methods, including the GIF destination value, in a cover-only
-/// run with conversion and GIF routing and in a run with no image flags. These
-/// assertions were checked only through the Extraction run tests' scripted adapter,
-/// which forwarded both facts from a wrapped real Document extraction; this test
-/// replaces that run-level forwarding check (ADR-0018). Nothing is written to disk.
-#[test]
-fn reports_cover_intent_and_applicable_outcome_facts_from_its_policies() {
-    let cover_only_extraction = DocumentExtraction::new(
-        Some(EpubCoverPolicy::CoverOnly),
-        ImageWritePipeline::new(ImageWritePolicy::new(
-            ImageFormat::all_set(),
-            Some(conversion_policy(ConversionTarget::Jpg)),
-            Some(PathBuf::from("gifs")),
-        )),
-    );
-
-    assert!(cover_only_extraction.is_epub_cover_extraction_configured());
-    let applicable = cover_only_extraction.applicable_outcome_facts();
-    assert!(applicable.is_conversion_applicable());
-    assert_eq!(
-        applicable.into_gif_destination(),
-        Some(PathBuf::from("gifs"))
-    );
-
-    let normal_images_extraction =
-        DocumentExtraction::new(None, pipeline_accepting(ImageFormat::all_set()));
-
-    assert!(!normal_images_extraction.is_epub_cover_extraction_configured());
-    let applicable = normal_images_extraction.applicable_outcome_facts();
-    assert!(!applicable.is_conversion_applicable());
-    assert_eq!(applicable.into_gif_destination(), None);
-}
-
 // `docx_uses_normal_images_when_policy_requests_an_epub_cover` lived here. It
 // handed a cover policy to a DOCX and asserted the policy was dropped; that is
 // now unconstructible, because a cover policy only reaches the EPUB arm. The
@@ -122,11 +92,11 @@ fn failed_extraction_retains_document_extraction_facts() {
 
     let extraction = DocumentExtraction::new(
         None,
-        ImageWritePipeline::new(ImageWritePolicy::new(
+        ImageWritePolicy::new(
             HashSet::from([ImageFormat::Png, ImageFormat::Gif]),
             None,
             Some(blocked_gif_output),
-        )),
+        ),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -170,11 +140,11 @@ fn docx_warnings_keep_source_format_detail_multiplicity_and_phase_order() {
     );
     let extraction = DocumentExtraction::new(
         None,
-        ImageWritePipeline::new(ImageWritePolicy::new(
+        ImageWritePolicy::new(
             HashSet::from([ImageFormat::Png, ImageFormat::Svg]),
             Some(conversion_policy(ConversionTarget::Jpg)),
             None,
-        )),
+        ),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -235,11 +205,11 @@ fn epub_normal_image_conversion_warnings_name_each_source_image() {
     );
     let extraction = DocumentExtraction::new(
         None,
-        ImageWritePipeline::new(ImageWritePolicy::new(
+        ImageWritePolicy::new(
             HashSet::from([ImageFormat::Png]),
             Some(conversion_policy(ConversionTarget::Jpg)),
             None,
-        )),
+        ),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -282,7 +252,7 @@ fn epub_cover_warnings_keep_declared_mime_and_filtered_format() {
     );
     let unidentified_extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let unidentified = select_one_document(&unidentified_path, &unidentified_output);
     let DocumentExtractionOutcome::Completed(unidentified_facts) =
@@ -307,7 +277,7 @@ fn epub_cover_warnings_keep_declared_mime_and_filtered_format() {
     );
     let filtered_extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let filtered = select_one_document(&filtered_path, &filtered_output);
     let DocumentExtractionOutcome::Completed(filtered_facts) =
@@ -349,7 +319,7 @@ fn epub_filtered_declared_cover_hands_over_to_the_filename_cover() {
     );
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -414,7 +384,7 @@ fn epub_cover_fallback_runs_when_no_candidate_writes_a_cover() {
     write_epub_with_two_filtered_covers(&input_path);
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverThenNormalImages),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -447,7 +417,7 @@ fn epub_cover_only_writes_nothing_when_no_candidate_writes_a_cover() {
     write_epub_with_two_filtered_covers(&input_path);
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -492,11 +462,11 @@ fn epub_routed_gif_cover_ends_the_search_before_the_filename_candidate_and_fallb
     );
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverThenNormalImages),
-        ImageWritePipeline::new(ImageWritePolicy::new(
+        ImageWritePolicy::new(
             HashSet::from([ImageFormat::Gif, ImageFormat::Jpg]),
             None,
             Some(gif_dir.clone()),
-        )),
+        ),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -539,11 +509,11 @@ fn epub_unconvertible_cover_is_written_in_its_original_format_as_a_conversion_sk
     );
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        ImageWritePipeline::new(ImageWritePolicy::new(
+        ImageWritePolicy::new(
             HashSet::from([ImageFormat::Svg]),
             Some(conversion_policy(ConversionTarget::Jpg)),
             None,
-        )),
+        ),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -587,11 +557,11 @@ fn epub_undecodable_cover_is_written_in_its_original_bytes_and_its_warning_names
     );
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        ImageWritePipeline::new(ImageWritePolicy::new(
+        ImageWritePolicy::new(
             HashSet::from([ImageFormat::Png]),
             Some(conversion_policy(ConversionTarget::Jpg)),
             None,
-        )),
+        ),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -637,7 +607,7 @@ fn epub_cover_retry_warnings_precede_filename_retry_and_normal_fallback() {
     );
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverThenNormalImages),
-        pipeline_accepting([ImageFormat::Jpg, ImageFormat::Png]),
+        policy_accepting([ImageFormat::Jpg, ImageFormat::Png]),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -679,7 +649,7 @@ fn epub_cover_output_is_classified_as_covers_only() {
     );
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverOnly),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -700,7 +670,7 @@ fn epub_cover_fallback_is_classified_as_normal_images() {
     write_epub_image(&input_path, "images/interior.jpg", None, b"\xFF\xD8\xFF");
     let extraction = DocumentExtraction::new(
         Some(EpubCoverPolicy::CoverThenNormalImages),
-        pipeline_accepting([ImageFormat::Jpg]),
+        policy_accepting([ImageFormat::Jpg]),
     );
     let document = select_one_document(&input_path, &output_dir);
 
@@ -724,7 +694,7 @@ fn normal_policy_extracts_epub_images_through_document_extraction() {
         Some("cover-image"),
         b"\xFF\xD8\xFF",
     );
-    let extraction = DocumentExtraction::new(None, pipeline_accepting([ImageFormat::Jpg]));
+    let extraction = DocumentExtraction::new(None, policy_accepting([ImageFormat::Jpg]));
     let document = select_one_document(&input_path, &output_dir);
 
     let DocumentExtractionOutcome::Completed(result) = extraction.extract(document) else {
@@ -774,7 +744,7 @@ fn retained_epub_declarations_are_authoritative_during_extraction() {
         None,
         &archive_resources,
     );
-    let extraction = DocumentExtraction::new(None, pipeline_accepting([ImageFormat::Jpg]));
+    let extraction = DocumentExtraction::new(None, policy_accepting([ImageFormat::Jpg]));
 
     let document = selected
         .into_iter()
@@ -822,7 +792,7 @@ fn selection_declaration_failure_is_retried_without_revising_selected_identity()
         None,
         b"\xFF\xD8\xFFrecovered",
     );
-    let extraction = DocumentExtraction::new(None, pipeline_accepting([ImageFormat::Jpg]));
+    let extraction = DocumentExtraction::new(None, policy_accepting([ImageFormat::Jpg]));
 
     let document = selected
         .into_iter()

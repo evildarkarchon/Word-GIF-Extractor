@@ -267,16 +267,6 @@ impl ImageWritePipeline {
         Self { policy }
     }
 
-    /// Forwards whether the bound Image write policy carries a Conversion policy.
-    pub(crate) fn is_conversion_configured(&self) -> bool {
-        self.policy.is_conversion_configured()
-    }
-
-    /// Forwards the bound Image write policy's GIF destination, if any.
-    pub(crate) fn gif_destination(&self) -> Option<&Path> {
-        self.policy.gif_destination()
-    }
-
     /// Runs one required EPUB cover attempt sequence inside a scoped cover visitor.
     ///
     /// Modelled on [`Self::write_from`]: the caller drives the sequence through the
