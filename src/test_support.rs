@@ -874,6 +874,48 @@ impl Read for FailAfterReader {
     }
 }
 
+/// Records the largest size a watched file reached on disk while this reader still
+/// had bytes left to give.
+///
+/// A streamed file grows while its source is still being read; a buffered one only
+/// appears once the source is finished. Watching from inside the reader is what
+/// tells the two apart. The final end-of-file read is not watched, because by then
+/// every byte has been handed over and both strategies would show a whole file.
+/// Both the emission tests and the pipeline tests use it, which is what puts it
+/// here rather than in either module.
+pub(crate) struct DiskWatchingReader {
+    cursor: Cursor<Vec<u8>>,
+    watched: PathBuf,
+    largest_seen: u64,
+}
+
+impl DiskWatchingReader {
+    /// Creates a reader that watches `watched` on disk while serving `data`.
+    pub(crate) fn new(data: Vec<u8>, watched: PathBuf) -> Self {
+        Self {
+            cursor: Cursor::new(data),
+            watched,
+            largest_seen: 0,
+        }
+    }
+
+    /// Returns the largest byte length observed on disk while unread bytes remained.
+    pub(crate) fn largest_seen(&self) -> u64 {
+        self.largest_seen
+    }
+}
+
+impl Read for DiskWatchingReader {
+    /// Notes the watched file's current size before a read that still returns bytes.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let unread = self.cursor.position() < self.cursor.get_ref().len() as u64;
+        if unread && let Ok(metadata) = fs::metadata(&self.watched) {
+            self.largest_seen = self.largest_seen.max(metadata.len());
+        }
+        self.cursor.read(buffer)
+    }
+}
+
 /// Ignores the live run timeline, for tests that assert files and semantic outcomes.
 ///
 /// Document selection reports into the same stream as the rest of the run, so

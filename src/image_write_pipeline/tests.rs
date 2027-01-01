@@ -3,8 +3,8 @@
 use super::*;
 use crate::conversion::{ConversionRequest, ConversionTarget};
 use crate::test_support::{
-    FailAfterReader, MINIMAL_PNG, animated_gif, pipeline_accepting, pipeline_converting,
-    temp_test_dir,
+    DiskWatchingReader, FailAfterReader, MINIMAL_PNG, animated_gif, pipeline_accepting,
+    pipeline_converting, temp_test_dir, valid_png,
 };
 use std::fs;
 use std::io::{self, Cursor, Read};
@@ -189,7 +189,8 @@ fn required_cover_filtered_without_emission_leaves_no_written_cover() {
     );
 }
 
-/// Pins that a failed acquisition leaves the cover search open.
+/// Pins that a failed acquisition leaves the cover search open and keeps
+/// identification warnings ahead of the tail acquisition failure.
 ///
 /// The counterpart to the test above: the hand-over loop only tries another
 /// candidate because a failed acquisition writes no cover, so the scope's answer
@@ -214,6 +215,18 @@ fn required_cover_acquisition_failure_permits_another_candidate() {
         "a tail read failure should permit another cover candidate"
     );
     assert_eq!(result.tally().emitted(), 0);
+    assert_eq!(
+        result.warnings(),
+        &[
+            DocumentExtractionWarning::CoverDefaultToJpeg {
+                mime: "application/octet-stream".to_string(),
+            },
+            DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+                source_name: "OPS/cover.bin".to_string(),
+                detail: "injected archive resource failure".to_string(),
+            },
+        ]
+    );
 }
 
 /// Proves an unsupported cover conversion still writes the cover, in its original
@@ -971,7 +984,8 @@ fn constructed_results_carry_their_facts_through_the_fold() {
     assert_eq!(earlier.warnings(), &[earlier_warning, later_warning]);
 }
 
-/// Builds an Image write policy accepting every format, for direct preparation tests.
+/// Builds an Image write policy accepting every format, with optional conversion
+/// and GIF routing.
 fn preparation_policy(
     target: Option<ConversionTarget>,
     gif_output: Option<PathBuf>,
@@ -987,155 +1001,63 @@ fn preparation_policy(
     ImageWritePolicy::new(ImageFormat::all_set(), conversion, gif_output)
 }
 
-/// Encodes a small, fully decodable PNG so conversion has real pixels to work on.
-fn decodable_png() -> Vec<u8> {
-    let mut encoded = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2))
-        .write_to(&mut encoded, image::ImageFormat::Png)
-        .expect("test PNG should encode");
-    encoded.into_inner()
-}
-
-/// The diagnostic name every [`accepted`] image carries, so a fallback test can
-/// check that preparation hands it back for the warning.
-const ACCEPTED_SOURCE_NAME: &str = "media/accepted.bin";
-
-/// Builds the accepted image preparation receives from Archive image discovery.
-fn accepted(data: &[u8], format: ImageFormat) -> AcceptedImage {
-    AcceptedImage {
-        source_name: ACCEPTED_SOURCE_NAME.to_string(),
-        data: data.to_vec(),
-        format,
-    }
-}
-
+/// Proves a decodable normal image converts to the requested target format and is
+/// recorded as a converted normal image without warnings.
 #[test]
-fn preparation_routes_a_gif_to_its_destination_before_conversion() {
-    let policy = preparation_policy(Some(ConversionTarget::Png), Some(PathBuf::from("gifs")));
+fn normal_decodable_image_converts_to_target_format() {
+    let temp_dir = temp_test_dir("pipeline", "normal-decodable-conversion");
+    let pipeline = pipeline_converting([ImageFormat::Png], ConversionTarget::Jpg, None);
 
-    let prepared = prepare_image_for_write(accepted(b"GIF89a", ImageFormat::Gif), &policy);
+    let result = write_sources(
+        &pipeline,
+        &OutputPlacement::new(&temp_dir, "sample"),
+        vec![named_source(valid_png(), "word/media/image1.png")],
+    )
+    .expect("decodable normal PNG should convert to JPEG");
 
-    assert!(matches!(
-        prepared,
-        ImagePreparation {
-            image: PreparedImage {
-                ref data,
-                format: ImageFormat::Gif,
-                role: EmittedImageRole::RoutedGif(destination),
-            },
-            conversion_warning: None,
-        } if data == b"GIF89a" && destination == Path::new("gifs")
-    ));
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().normal_images(), 1);
+    assert_eq!(result.tally().covers(), 0);
+    assert_eq!(result.tally().converted(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert_eq!(result.tally().gifs_routed(), 0);
+    assert!(result.warnings().is_empty());
+    let written = fs::read(temp_dir.join("sample.jpg")).expect("converted JPEG should exist");
+    assert!(written.starts_with(b"\xFF\xD8\xFF"));
+    assert!(!temp_dir.join("sample.png").exists());
 }
 
+/// Proves a decodable required cover converts to the requested target format and is
+/// recorded as a converted cover without warnings.
 #[test]
-fn preparation_converts_a_decodable_source_to_the_target() {
-    let policy = preparation_policy(Some(ConversionTarget::Jpg), None);
+fn required_cover_decodable_image_converts_to_target_format() {
+    let temp_dir = temp_test_dir("pipeline", "required-cover-decodable-conversion");
+    let pipeline = pipeline_converting([ImageFormat::Png], ConversionTarget::Jpg, None);
+    let mut reader = Cursor::new(valid_png());
 
-    let prepared = prepare_image_for_write(accepted(&decodable_png(), ImageFormat::Png), &policy);
+    let (has_written_cover, result) = attempt_required_cover(
+        &pipeline,
+        &OutputPlacement::new(&temp_dir, "sample"),
+        "OPS/cover.png",
+        "image/png",
+        &mut reader,
+    )
+    .expect("decodable required cover PNG should convert to JPEG");
 
-    assert!(matches!(
-        prepared,
-        ImagePreparation {
-            image: PreparedImage {
-                ref data,
-                format: ImageFormat::Jpg,
-                role: EmittedImageRole::Converted,
-            },
-            conversion_warning: None,
-        } if data.starts_with(b"\xFF\xD8\xFF")
-    ));
-}
-
-#[test]
-fn preparation_preserves_a_source_already_in_the_target_format() {
-    let policy = preparation_policy(Some(ConversionTarget::Png), None);
-
-    let prepared = prepare_image_for_write(accepted(MINIMAL_PNG, ImageFormat::Png), &policy);
-
-    assert!(matches!(
-        prepared,
-        ImagePreparation {
-            image: PreparedImage {
-                ref data,
-                format: ImageFormat::Png,
-                role: EmittedImageRole::Preserved,
-            },
-            conversion_warning: None,
-        } if data == MINIMAL_PNG
-    ));
-}
-
-#[test]
-fn preparation_without_a_conversion_policy_preserves_the_image() {
-    let policy = preparation_policy(None, None);
-
-    let prepared = prepare_image_for_write(accepted(MINIMAL_PNG, ImageFormat::Png), &policy);
-
-    assert!(matches!(
-        prepared,
-        ImagePreparation {
-            image: PreparedImage {
-                format: ImageFormat::Png,
-                role: EmittedImageRole::Preserved,
-                ..
-            },
-            conversion_warning: None,
-        }
-    ));
-}
-
-/// Proves preparation resolves an unsupported conversion itself: the original
-/// bytes come back as a conversion-skipped image with one warning naming the source.
-///
-/// Rewritten from the separate fallback case a visitor had to resolve (ADR-0023).
-#[test]
-fn preparation_falls_back_to_original_bytes_for_an_unsupported_source() {
-    let policy = preparation_policy(Some(ConversionTarget::Png), None);
-
-    let prepared = prepare_image_for_write(accepted(b"<svg/>", ImageFormat::Svg), &policy);
-
-    assert!(matches!(
-        prepared,
-        ImagePreparation {
-            image: PreparedImage {
-                ref data,
-                format: ImageFormat::Svg,
-                role: EmittedImageRole::ConversionSkipped,
-            },
-            conversion_warning: Some(DocumentExtractionWarning::ConversionSkipped {
-                ref source_name,
-                format: ImageFormat::Svg,
-            }),
-        } if source_name == ACCEPTED_SOURCE_NAME && data == b"<svg/>"
-    ));
-}
-
-/// Proves preparation resolves a failed conversion itself: the original bytes come
-/// back as a conversion-skipped image with one warning naming the source and the
-/// error's detail.
-///
-/// Rewritten from the separate fallback case a visitor had to resolve (ADR-0023).
-#[test]
-fn preparation_falls_back_with_the_error_detail_when_conversion_fails() {
-    let policy = preparation_policy(Some(ConversionTarget::Jpg), None);
-
-    let prepared = prepare_image_for_write(accepted(MINIMAL_PNG, ImageFormat::Png), &policy);
-
-    assert!(matches!(
-        prepared,
-        ImagePreparation {
-            image: PreparedImage {
-                ref data,
-                format: ImageFormat::Png,
-                role: EmittedImageRole::ConversionSkipped,
-            },
-            conversion_warning: Some(DocumentExtractionWarning::ConversionFailed {
-                ref source_name,
-                ref detail,
-            }),
-        } if source_name == ACCEPTED_SOURCE_NAME && data == MINIMAL_PNG && !detail.is_empty()
-    ));
+    assert!(
+        has_written_cover,
+        "a converted required cover should be a written cover"
+    );
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().covers(), 1);
+    assert_eq!(result.tally().normal_images(), 0);
+    assert_eq!(result.tally().converted(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert_eq!(result.tally().gifs_routed(), 0);
+    assert!(result.warnings().is_empty());
+    let written = fs::read(temp_dir.join("sample.jpg")).expect("converted cover JPEG should exist");
+    assert!(written.starts_with(b"\xFF\xD8\xFF"));
+    assert!(!temp_dir.join("sample.png").exists());
 }
 
 /// Proves an unavailable cover payload leaves no written cover and carries its
@@ -1407,47 +1329,236 @@ fn required_cover_past_the_size_limit_permits_another_candidate() {
     assert!(!temp_dir.exists());
 }
 
-/// Proves every kept-bytes outcome is planned without decoding, which is what lets
-/// the visitor stream it, and that only a convertible mismatch needs the bytes.
+/// Proves an unidentified required cover past the Image size limit orders its
+/// JPEG-defaulting warning ahead of the size-limit warning and writes no cover.
 #[test]
-fn preparation_plan_needs_the_bytes_only_for_a_real_conversion() {
-    let gif_dir = PathBuf::from("gifs");
-    let unconfigured = preparation_policy(None, Some(gif_dir.clone()));
-    let converting = preparation_policy(Some(ConversionTarget::Png), Some(gif_dir));
+fn unidentified_required_cover_past_the_size_limit_orders_warnings_and_writes_no_cover() {
+    let temp_dir = temp_test_dir("pipeline", "size-limit-unidentified-cover");
+    let limit = limit_of("2K");
+    let pipeline = ImageWritePipeline::new(
+        ImageWritePolicy::new(ImageFormat::all_set(), None, None).with_image_size_limit(limit),
+    );
+    let mut reader = Cursor::new(vec![0x5a; 4096]);
 
-    assert!(matches!(
-        plan_preparation("a.png", ImageFormat::Png, &unconfigured),
-        PreparationPlan::Original {
-            role: EmittedImageRole::Preserved,
-            conversion_warning: None
-        }
-    ));
-    assert!(matches!(
-        plan_preparation("a.gif", ImageFormat::Gif, &converting),
-        PreparationPlan::Original {
-            role: EmittedImageRole::RoutedGif(_),
-            conversion_warning: None
-        }
-    ));
-    assert!(matches!(
-        plan_preparation("a.png", ImageFormat::Png, &converting),
-        PreparationPlan::Original {
-            role: EmittedImageRole::Preserved,
-            conversion_warning: None
-        }
-    ));
-    assert!(matches!(
-        plan_preparation("a.emf", ImageFormat::Emf, &converting),
-        PreparationPlan::Original {
-            role: EmittedImageRole::ConversionSkipped,
-            conversion_warning: Some(DocumentExtractionWarning::ConversionSkipped {
-                format: ImageFormat::Emf,
-                ..
-            })
-        }
-    ));
-    assert!(matches!(
-        plan_preparation("a.jpg", ImageFormat::Jpg, &converting),
-        PreparationPlan::Convert(_)
-    ));
+    let (has_written_cover, result) = attempt_required_cover(
+        &pipeline,
+        &OutputPlacement::new(&temp_dir, "sample"),
+        "OPS/cover.bin",
+        "application/octet-stream",
+        &mut reader,
+    )
+    .expect("an oversize unidentified cover should be a typed outcome");
+
+    assert!(!has_written_cover);
+    assert_eq!(result.tally().emitted(), 0);
+    assert_eq!(
+        result.warnings(),
+        &[
+            DocumentExtractionWarning::CoverDefaultToJpeg {
+                mime: "application/octet-stream".to_string(),
+            },
+            DocumentExtractionWarning::ImageSizeLimitExceeded {
+                source_name: "OPS/cover.bin".to_string(),
+                limit,
+            },
+        ]
+    );
+}
+
+/// Returns a GIF-identified payload of `len` bytes whose tail varies with `seed`.
+fn gif_of_len(len: usize, seed: u8) -> Vec<u8> {
+    let mut payload = vec![0; len];
+    payload[..6].copy_from_slice(b"GIF89a");
+    for (index, byte) in payload[6..].iter_mut().enumerate() {
+        *byte = ((index % 251) as u8).wrapping_add(seed);
+    }
+    payload
+}
+
+/// Returns an EMF-identified payload of `len` bytes whose tail varies with `seed`.
+fn emf_of_len(len: usize, seed: u8) -> Vec<u8> {
+    let mut payload = vec![0; len];
+    payload[..4].copy_from_slice(b"\x01\x00\x00\x00");
+    payload[40..44].copy_from_slice(b" EMF");
+    for (index, byte) in payload[44..].iter_mut().enumerate() {
+        *byte = ((index % 251) as u8).wrapping_add(seed);
+    }
+    payload
+}
+
+/// Encodes a decodable PNG larger than Archive image discovery's 1,027-byte
+/// evidence window so conversion must keep reading past identification.
+fn decodable_png_past_evidence_window() -> Vec<u8> {
+    let mut state: u32 = 0x1234_5678;
+    let image = image::RgbImage::from_fn(64, 64, |_, _| {
+        let mut next_byte = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        };
+        image::Rgb([next_byte(), next_byte(), next_byte()])
+    });
+    let mut encoded = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .expect("test PNG should encode");
+    let bytes = encoded.into_inner();
+    assert!(
+        bytes.len() > 1027,
+        "decodable test PNG ({} bytes) must exceed the 1,027-byte evidence window",
+        bytes.len()
+    );
+    bytes
+}
+
+/// Visits a priming image followed by a second image read through
+/// [`DiskWatchingReader`], returning the pipeline facts and the largest byte size
+/// the watched output file reached while the second source still had unread bytes.
+fn visit_second_watching_disk(
+    policy: ImageWritePolicy,
+    placement: &OutputPlacement,
+    first: (ArchiveImageSource, Vec<u8>),
+    second: (ArchiveImageSource, Vec<u8>),
+    watched_output: PathBuf,
+) -> (DocumentExtractionFacts, u64) {
+    let pipeline = ImageWritePipeline::new(policy);
+    let mut first_reader = Cursor::new(first.1);
+    let mut second_reader = DiskWatchingReader::new(second.1, watched_output);
+    let result = pipeline
+        .write_from(placement, |visitor| {
+            visitor.visit(first.0, &mut first_reader)?;
+            visitor.visit(second.0, &mut second_reader)?;
+            Ok(())
+        })
+        .expect("both test sources should be emitted");
+    (result, second_reader.largest_seen())
+}
+
+/// Proves ADR-0030's five streaming-versus-buffering policy/format cases through
+/// the `write_from` seam: kept-bytes paths stream to disk while their source still
+/// has unread bytes, and only a convertible mismatch buffers whole before writing.
+#[test]
+fn write_from_streams_kept_bytes_and_buffers_only_real_conversions() {
+    // Exceeds the 1,027-byte evidence prefix plus one 64 KiB streaming chunk so
+    // buffered output flushes to disk before the reader reaches end-of-file.
+    const STREAMED_PAYLOAD_LEN: usize = 150_000;
+
+    let temp_dir = temp_test_dir("pipeline", "streaming-routing");
+
+    // 1. Unconfigured policy: PNG streams directly to disk.
+    let unconfigured_dir = temp_dir.join("unconfigured");
+    let unconfigured_payload = png_of_len(STREAMED_PAYLOAD_LEN, 1);
+    let unconfigured_watched = unconfigured_dir.join("sample_2.png");
+    let (result, largest_seen) = visit_second_watching_disk(
+        preparation_policy(None, None),
+        &OutputPlacement::new(&unconfigured_dir, "sample"),
+        named_source(MINIMAL_PNG, "word/media/first.png"),
+        named_source(unconfigured_payload.clone(), "word/media/second.png"),
+        unconfigured_watched.clone(),
+    );
+    assert!(
+        largest_seen > 0 && largest_seen < unconfigured_payload.len() as u64,
+        "unconfigured PNG should stream while unread bytes remain (saw {largest_seen})"
+    );
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().converted(), 0);
+    assert!(result.warnings().is_empty());
+    assert_eq!(
+        fs::read(&unconfigured_watched).unwrap(),
+        unconfigured_payload
+    );
+
+    // 2. Routed GIF under conversion: GIF streams to its destination without converting.
+    let routed_output_dir = temp_dir.join("routed-gif/images");
+    let routed_gif_dir = temp_dir.join("routed-gif/gifs");
+    let routed_gif = gif_of_len(STREAMED_PAYLOAD_LEN, 2);
+    let routed_watched = routed_gif_dir.join("sample_2.gif");
+    let (result, largest_seen) = visit_second_watching_disk(
+        preparation_policy(Some(ConversionTarget::Png), Some(routed_gif_dir.clone())),
+        &OutputPlacement::new(&routed_output_dir, "sample"),
+        named_source(MINIMAL_PNG, "word/media/first.png"),
+        named_source(routed_gif.clone(), "word/media/second.gif"),
+        routed_watched.clone(),
+    );
+    assert!(
+        largest_seen > 0 && largest_seen < routed_gif.len() as u64,
+        "routed GIF under conversion should stream while unread bytes remain (saw {largest_seen})"
+    );
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().gifs_routed(), 1);
+    assert_eq!(result.tally().converted(), 0);
+    assert!(result.warnings().is_empty());
+    assert_eq!(fs::read(&routed_watched).unwrap(), routed_gif);
+
+    // 3. Matching conversion target: PNG matching PNG target streams without converting.
+    let matching_dir = temp_dir.join("matching-target");
+    let matching_payload = png_of_len(STREAMED_PAYLOAD_LEN, 3);
+    let matching_watched = matching_dir.join("sample_2.png");
+    let (result, largest_seen) = visit_second_watching_disk(
+        preparation_policy(Some(ConversionTarget::Png), None),
+        &OutputPlacement::new(&matching_dir, "sample"),
+        named_source(MINIMAL_PNG, "word/media/first.png"),
+        named_source(matching_payload.clone(), "word/media/second.png"),
+        matching_watched.clone(),
+    );
+    assert!(
+        largest_seen > 0 && largest_seen < matching_payload.len() as u64,
+        "matching target PNG should stream while unread bytes remain (saw {largest_seen})"
+    );
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().converted(), 0);
+    assert!(result.warnings().is_empty());
+    assert_eq!(fs::read(&matching_watched).unwrap(), matching_payload);
+
+    // 4. Unconvertible format under conversion: EMF streams and records ConversionSkipped.
+    let unconvertible_dir = temp_dir.join("unconvertible");
+    let unconvertible_payload = emf_of_len(STREAMED_PAYLOAD_LEN, 4);
+    let unconvertible_watched = unconvertible_dir.join("sample_2.emf");
+    let (result, largest_seen) = visit_second_watching_disk(
+        preparation_policy(Some(ConversionTarget::Png), None),
+        &OutputPlacement::new(&unconvertible_dir, "sample"),
+        named_source(MINIMAL_PNG, "word/media/first.png"),
+        named_source(unconvertible_payload.clone(), "word/media/second.emf"),
+        unconvertible_watched.clone(),
+    );
+    assert!(
+        largest_seen > 0 && largest_seen < unconvertible_payload.len() as u64,
+        "unconvertible EMF should stream while unread bytes remain (saw {largest_seen})"
+    );
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 1);
+    assert_eq!(
+        result.warnings(),
+        &[DocumentExtractionWarning::ConversionSkipped {
+            source_name: "word/media/second.emf".to_string(),
+            format: ImageFormat::Emf,
+        }]
+    );
+    assert_eq!(
+        fs::read(&unconvertible_watched).unwrap(),
+        unconvertible_payload
+    );
+
+    // 5. Convertible mismatch: decodable PNG converting to JPG buffers whole before writing.
+    let convertible_dir = temp_dir.join("convertible-mismatch");
+    let convertible_png = decodable_png_past_evidence_window();
+    let convertible_watched = convertible_dir.join("sample_2.jpg");
+    let (result, largest_seen) = visit_second_watching_disk(
+        preparation_policy(Some(ConversionTarget::Jpg), None),
+        &OutputPlacement::new(&convertible_dir, "sample"),
+        named_source(b"\xFF\xD8\xFF\xE0first".as_slice(), "word/media/first.jpg"),
+        named_source(convertible_png, "word/media/second.png"),
+        convertible_watched.clone(),
+    );
+    assert_eq!(
+        largest_seen, 0,
+        "convertible PNG mismatch must buffer whole before writing output"
+    );
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().converted(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert!(result.warnings().is_empty());
+    let written_jpeg =
+        fs::read(&convertible_watched).expect("converted JPEG should exist after write_from");
+    assert!(written_jpeg.starts_with(b"\xFF\xD8\xFF"));
 }

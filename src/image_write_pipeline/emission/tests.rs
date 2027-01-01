@@ -10,7 +10,9 @@ use crate::image_write_pipeline::discovery::{ArchiveImageDiscoveryOutcome, ident
 use crate::image_write_pipeline::{
     ArchiveImageSource, DocumentExtractionFacts, normal_image_recorder,
 };
-use crate::test_support::{FailAfterReader, MINIMAL_PNG, file_names_in, temp_test_dir};
+use crate::test_support::{
+    DiskWatchingReader, FailAfterReader, MINIMAL_PNG, file_names_in, temp_test_dir,
+};
 
 /// Builds one prepared image by hand, as preparation would have handed it over.
 fn prepared<'policy>(
@@ -478,30 +480,6 @@ fn streamed<'policy, 'reader>(
     }
 }
 
-/// Records the largest size `watched` reached on disk while this reader still had
-/// bytes left to give.
-///
-/// A streamed file grows while its source is still being read; a buffered one would
-/// only appear once the source was finished. Watching from inside the reader is what
-/// tells the two apart. The final end-of-file read is not watched, because by then
-/// every byte has been handed over and both strategies would show a whole file.
-struct DiskWatchingReader {
-    cursor: Cursor<Vec<u8>>,
-    watched: PathBuf,
-    largest_seen: u64,
-}
-
-impl Read for DiskWatchingReader {
-    /// Notes the watched file's current size before a read that still returns bytes.
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let unread = self.cursor.position() < self.cursor.get_ref().len() as u64;
-        if unread && let Ok(metadata) = fs::metadata(&self.watched) {
-            self.largest_seen = self.largest_seen.max(metadata.len());
-        }
-        self.cursor.read(buffer)
-    }
-}
-
 /// Verifies a lone streamed image is buffered, held back, and named singularly.
 #[test]
 fn lone_streamed_image_is_held_back_and_written_under_the_base_name() {
@@ -588,11 +566,7 @@ fn streamed_image_is_written_while_its_source_is_still_being_read() {
     let placement = OutputPlacement::new(&temp_dir, "sample");
     let second = png_payload(300_000, 2);
     let mut first_reader = Cursor::new(png_payload(2_000, 1));
-    let mut second_reader = DiskWatchingReader {
-        cursor: Cursor::new(second.clone()),
-        watched: temp_dir.join("sample_2.png"),
-        largest_seen: 0,
-    };
+    let mut second_reader = DiskWatchingReader::new(second.clone(), temp_dir.join("sample_2.png"));
 
     let mut emission = ImageFileEmission::new(&placement);
     emission
@@ -617,10 +591,10 @@ fn streamed_image_is_written_while_its_source_is_still_being_read() {
         .expect("the second image should stream");
 
     assert!(
-        second_reader.largest_seen > 0,
+        second_reader.largest_seen() > 0,
         "the second file should have held bytes before its source was finished"
     );
-    assert!(second_reader.largest_seen < second.len() as u64);
+    assert!(second_reader.largest_seen() < second.len() as u64);
     assert_eq!(fs::read(temp_dir.join("sample_2.png")).unwrap(), second);
 }
 
