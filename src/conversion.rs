@@ -91,15 +91,37 @@ pub(crate) struct ConversionPolicy {
     mode: ConversionMode,
 }
 
-/// Observable result of applying a Conversion policy to one image.
+/// Format-only decision made before any image payload bytes are read (ADR-0039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConversionPlan {
+    /// Original bytes should be preserved because source and target match and no
+    /// encoding setting was explicitly requested.
+    PreserveMatchingSource,
+    /// The source Image format cannot be decoded for conversion.
+    UnsupportedSource,
+    /// The outcome depends on the payload bytes; buffer and hand them to the
+    /// planned conversion token.
+    Decode(PlannedConversion),
+}
+
+/// A format-validated conversion step ready to decode and encode buffered bytes
+/// (ADR-0039).
+///
+/// Produced only by [`ConversionPolicy::plan`], so matching-source preservation
+/// and format-level unconvertibility have already been ruled out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlannedConversion {
+    mode: ConversionMode,
+    source_format: ImageFormat,
+}
+
+/// Observable post-decode result of executing a [`PlannedConversion`] on buffered
+/// image bytes.
 #[derive(Debug)]
 pub(crate) enum ConversionOutcome {
     /// New bytes were encoded in the requested target format.
     Converted(Vec<u8>, ImageFormat),
-    /// Original bytes should be preserved because source and target match and no
-    /// encoding setting was explicitly requested.
-    PreservedMatchingSource,
-    /// The source Image format is not supported by the available decoders.
+    /// The buffered bytes were rejected as unsupported by the available decoders.
     UnsupportedSource(ImageFormat),
     /// The source is animated, and converting it would keep only its first frame,
     /// so its original bytes should be kept. Only a GIF is recognized as animated.
@@ -160,32 +182,65 @@ impl TryFrom<ConversionRequest> for ConversionPolicy {
 }
 
 impl ConversionPolicy {
-    /// Applies this policy to one image without deciding write fallback behavior.
+    /// Decides from the source Image format alone whether this policy keeps
+    /// the original bytes or must inspect and decode the payload (ADR-0030,
+    /// ADR-0039).
     ///
-    /// Unsupported and animated sources are returned as normal outcomes. Decoder or
-    /// encoder failures are returned as errors for the Image write pipeline to
-    /// interpret.
-    pub(crate) fn convert(
-        &self,
-        data: &[u8],
-        source_format: ImageFormat,
-    ) -> Result<ConversionOutcome> {
-        if let Some(outcome) = self.outcome_without_decoding(source_format) {
-            return Ok(outcome);
+    /// Matching-source preservation takes precedence over convertibility,
+    /// followed by format convertibility, returning [`ConversionPlan::Decode`]
+    /// when the outcome depends on the payload bytes. The Image write pipeline
+    /// calls this before reading the payload so preserved and unconvertible
+    /// sources stream unchanged without buffering.
+    pub(crate) fn plan(&self, source_format: ImageFormat) -> ConversionPlan {
+        if source_format == self.mode.target_format() && self.preserves_matching_source() {
+            return ConversionPlan::PreserveMatchingSource;
         }
 
+        if !source_format.can_convert() {
+            return ConversionPlan::UnsupportedSource;
+        }
+
+        ConversionPlan::Decode(PlannedConversion {
+            mode: self.mode,
+            source_format,
+        })
+    }
+
+    /// Returns whether matching source bytes should bypass codec work.
+    fn preserves_matching_source(&self) -> bool {
+        match self.mode {
+            ConversionMode::Jpeg {
+                reencode_matching, ..
+            }
+            | ConversionMode::WebpLossy {
+                reencode_matching, ..
+            } => !reencode_matching,
+            ConversionMode::Png => true,
+            ConversionMode::WebpLossless => false,
+        }
+    }
+}
+
+impl PlannedConversion {
+    /// Decodes and converts buffered image bytes without deciding write fallback
+    /// behavior.
+    ///
+    /// Animated GIFs and decoder-unsupported payloads are returned as normal
+    /// outcomes. Decoder or encoder failures are returned as errors for the Image
+    /// write pipeline to interpret.
+    pub(crate) fn convert(self, data: &[u8]) -> Result<ConversionOutcome> {
         // Animation is a property of the bytes, not the format, so it can only be
-        // asked here, after `outcome_without_decoding` has sent this image down the
-        // buffered path. No target matches GIF, so a GIF always reaches this point.
-        if source_format == ImageFormat::Gif && is_animated_gif(data) {
-            return Ok(ConversionOutcome::AnimatedSource(source_format));
+        // asked here, after `ConversionPolicy::plan` has sent this image down the
+        // decode path. No target matches GIF, so a GIF always reaches this point.
+        if self.source_format == ImageFormat::Gif && is_animated_gif(data) {
+            return Ok(ConversionOutcome::AnimatedSource(self.source_format));
         }
 
         // Stage 1 - Decode: detect format from magic bytes and decode
         let img = match image::load_from_memory(data) {
             Ok(img) => img,
             Err(ImageError::Unsupported(_)) => {
-                return Ok(ConversionOutcome::UnsupportedSource(source_format));
+                return Ok(ConversionOutcome::UnsupportedSource(self.source_format));
             }
             Err(e) => return Err(e).context("Failed to decode image"),
         };
@@ -209,46 +264,6 @@ impl ConversionPolicy {
             encoded,
             self.mode.target_format(),
         ))
-    }
-
-    /// Decides from the source Image format alone whether this policy keeps the
-    /// original bytes, before any byte is decoded.
-    ///
-    /// Returns [`ConversionOutcome::PreservedMatchingSource`] for a source that
-    /// already matches the target and should be preserved, and
-    /// [`ConversionOutcome::UnsupportedSource`] for a format no decoder takes, in
-    /// that order of precedence. Returns `None` when the outcome depends on the
-    /// bytes, which is the only case [`Self::convert`] decodes. Never returns
-    /// [`ConversionOutcome::Converted`]. The Image write pipeline asks this first
-    /// so that an image whose bytes are kept can be streamed rather than buffered
-    /// (ADR-0030); `convert` asks it too, so the two cannot disagree.
-    pub(crate) fn outcome_without_decoding(
-        &self,
-        source_format: ImageFormat,
-    ) -> Option<ConversionOutcome> {
-        if source_format == self.mode.target_format() && self.preserves_matching_source() {
-            return Some(ConversionOutcome::PreservedMatchingSource);
-        }
-
-        if !source_format.can_convert() {
-            return Some(ConversionOutcome::UnsupportedSource(source_format));
-        }
-
-        None
-    }
-
-    /// Returns whether matching source bytes should bypass codec work.
-    fn preserves_matching_source(&self) -> bool {
-        match self.mode {
-            ConversionMode::Jpeg {
-                reencode_matching, ..
-            }
-            | ConversionMode::WebpLossy {
-                reencode_matching, ..
-            } => !reencode_matching,
-            ConversionMode::Png => true,
-            ConversionMode::WebpLossless => false,
-        }
     }
 }
 

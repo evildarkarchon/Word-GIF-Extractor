@@ -135,6 +135,90 @@ fn create_alpha_test_png() -> Vec<u8> {
 }
 
 #[test]
+fn plan_decides_every_pre_decode_rule_from_image_format_alone() {
+    const UNCONVERTIBLE: [ImageFormat; 3] = [ImageFormat::Svg, ImageFormat::Wmf, ImageFormat::Emf];
+    const CONVERTIBLE: [ImageFormat; 7] = [
+        ImageFormat::Jpg,
+        ImageFormat::Png,
+        ImageFormat::Gif,
+        ImageFormat::Bmp,
+        ImageFormat::Tiff,
+        ImageFormat::Webp,
+        ImageFormat::Ico,
+    ];
+    assert_eq!(
+        UNCONVERTIBLE.len() + CONVERTIBLE.len(),
+        ImageFormat::all().len(),
+        "pre-decode test partition should cover every ImageFormat"
+    );
+
+    let policies = [
+        (
+            "default jpg",
+            policy(ConversionTarget::Jpg, None, false),
+            Some(ImageFormat::Jpg),
+        ),
+        (
+            "explicit quality jpg",
+            policy(ConversionTarget::Jpg, Some(85), false),
+            None,
+        ),
+        (
+            "png",
+            policy(ConversionTarget::Png, None, false),
+            Some(ImageFormat::Png),
+        ),
+        (
+            "default webp",
+            policy(ConversionTarget::Webp, None, false),
+            Some(ImageFormat::Webp),
+        ),
+        (
+            "explicit quality webp",
+            policy(ConversionTarget::Webp, Some(85), false),
+            None,
+        ),
+        (
+            "lossless webp",
+            policy(ConversionTarget::Webp, None, true),
+            None,
+        ),
+    ];
+
+    for (name, conversion_policy, preserved_format) in policies {
+        for format in UNCONVERTIBLE {
+            assert_eq!(
+                conversion_policy.plan(format),
+                ConversionPlan::UnsupportedSource,
+                "{name}: {format:?} should be planned as UnsupportedSource"
+            );
+        }
+
+        for format in CONVERTIBLE {
+            let plan = conversion_policy.plan(format);
+            if Some(format) == preserved_format {
+                assert_eq!(
+                    plan,
+                    ConversionPlan::PreserveMatchingSource,
+                    "{name}: {format:?} should be planned as PreserveMatchingSource"
+                );
+            } else {
+                let ConversionPlan::Decode(planned) = plan else {
+                    panic!("{name}: {format:?} should be planned as Decode, got {plan:?}");
+                };
+                // Confirms ConversionPlan and PlannedConversion are Copy + Eq.
+                let copied: PlannedConversion = planned;
+                assert_eq!(
+                    ConversionPlan::Decode(copied),
+                    conversion_policy.plan(format),
+                    "{name}: planning {format:?} should yield an equal Copy token"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn matching_jpeg_is_preserved_when_quality_is_omitted() {
     let policy = ConversionPolicy::try_from(ConversionRequest {
         target: ConversionTarget::Jpg,
@@ -142,16 +226,11 @@ fn matching_jpeg_is_preserved_when_quality_is_omitted() {
         lossless: false,
     })
     .expect("default JPEG conversion policy should be valid");
-    let input = create_test_rgb_jpeg();
 
-    let outcome = policy
-        .convert(&input, ImageFormat::Jpg)
-        .expect("matching JPEG should be handled without codec failure");
-
-    assert!(matches!(
-        outcome,
-        ConversionOutcome::PreservedMatchingSource
-    ));
+    assert_eq!(
+        policy.plan(ImageFormat::Jpg),
+        ConversionPlan::PreserveMatchingSource
+    );
 }
 
 #[test]
@@ -317,14 +396,10 @@ fn test_format_matrix() {
     for (src_format, src_data) in &sources {
         for (target, target_format) in default_targets {
             if *src_format == target_format {
-                let outcome = policy(target, None, false)
-                    .convert(src_data, *src_format)
-                    .unwrap_or_else(|error| {
-                        panic!("{src_format:?} -> {target:?}: unexpected error: {error:#}")
-                    });
-                assert!(
-                    matches!(outcome, ConversionOutcome::PreservedMatchingSource),
-                    "{src_format:?} -> {target:?} (default): expected PreservedMatchingSource, got {outcome:?}"
+                assert_eq!(
+                    policy(target, None, false).plan(*src_format),
+                    ConversionPlan::PreserveMatchingSource,
+                    "{src_format:?} -> {target:?} (default): expected PreserveMatchingSource"
                 );
             } else {
                 let bytes = convert_bytes(
@@ -451,12 +526,10 @@ fn non_rgb8_sources_convert_to_every_target() {
         let source = create_image_of_color(color, encoded_format);
         for (name, target_policy, target_format) in targets {
             if source_format == ImageFormat::Png && target_format == ImageFormat::Png {
-                let outcome = target_policy
-                    .convert(&source, source_format)
-                    .unwrap_or_else(|error| panic!("{color:?} -> {name}: {error:#}"));
-                assert!(
-                    matches!(outcome, ConversionOutcome::PreservedMatchingSource),
-                    "{color:?} -> {name}: expected PreservedMatchingSource, got {outcome:?}"
+                assert_eq!(
+                    target_policy.plan(source_format),
+                    ConversionPlan::PreserveMatchingSource,
+                    "{color:?} -> {name}: expected PreserveMatchingSource"
                 );
                 continue;
             }
@@ -496,8 +569,7 @@ fn conversion_policy_converts_supported_source() {
     let policy = policy(ConversionTarget::Jpg, None, false);
     let png_data = create_test_rgba_png();
 
-    let result = policy
-        .convert(&png_data, ImageFormat::Png)
+    let result = plan_and_convert(policy, &png_data, ImageFormat::Png)
         .expect("PNG to JPEG conversion should succeed");
 
     assert!(matches!(
@@ -507,17 +579,15 @@ fn conversion_policy_converts_supported_source() {
 }
 
 #[test]
-fn unsupported_sources_are_normal_outcomes() {
+fn unsupported_sources_are_planned_without_decoding() {
     let policy = policy(ConversionTarget::Png, None, false);
 
     for format in [ImageFormat::Svg, ImageFormat::Wmf, ImageFormat::Emf] {
-        let result = policy
-            .convert(&[1, 2, 3], format)
-            .expect("unsupported source should not be an error");
-        assert!(matches!(
-            result,
-            ConversionOutcome::UnsupportedSource(actual) if actual == format
-        ));
+        assert_eq!(
+            policy.plan(format),
+            ConversionPlan::UnsupportedSource,
+            "{format:?} should be planned as UnsupportedSource"
+        );
     }
 }
 
@@ -536,8 +606,7 @@ fn animated_gif_is_an_animated_source_for_every_target() {
         (ConversionTarget::Webp, None, false),
         (ConversionTarget::Webp, None, true),
     ] {
-        let outcome = policy(target, quality, lossless)
-            .convert(&gif, ImageFormat::Gif)
+        let outcome = plan_and_convert(policy(target, quality, lossless), &gif, ImageFormat::Gif)
             .expect("an animated GIF should not be an error");
         assert!(
             matches!(outcome, ConversionOutcome::AnimatedSource(ImageFormat::Gif)),
@@ -549,9 +618,12 @@ fn animated_gif_is_an_animated_source_for_every_target() {
 /// Verifies a one-frame GIF still converts, so only animation changes the outcome.
 #[test]
 fn still_gif_converts() {
-    let outcome = policy(ConversionTarget::Png, None, false)
-        .convert(&animated_gif(1), ImageFormat::Gif)
-        .expect("a still GIF should convert");
+    let outcome = plan_and_convert(
+        policy(ConversionTarget::Png, None, false),
+        &animated_gif(1),
+        ImageFormat::Gif,
+    )
+    .expect("a still GIF should convert");
 
     assert!(matches!(
         outcome,
@@ -576,9 +648,12 @@ fn gif_without_a_decodable_second_frame_converts() {
         ("still GIF without trailer", still_without_trailer),
         ("second frame cut short", animated),
     ] {
-        let outcome = policy(ConversionTarget::Png, None, false)
-            .convert(&data, ImageFormat::Gif)
-            .unwrap_or_else(|error| panic!("{case}: should convert: {error:#}"));
+        let outcome = plan_and_convert(
+            policy(ConversionTarget::Png, None, false),
+            &data,
+            ImageFormat::Gif,
+        )
+        .unwrap_or_else(|error| panic!("{case}: should convert: {error:#}"));
         assert!(
             matches!(outcome, ConversionOutcome::Converted(_, ImageFormat::Png)),
             "{case}: {outcome:?}"
@@ -591,8 +666,7 @@ fn decoder_unsupported_is_a_normal_outcome() {
     let policy = policy(ConversionTarget::Jpg, None, false);
     let fake_svg_data = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
 
-    let result = policy
-        .convert(fake_svg_data, ImageFormat::Png)
+    let result = plan_and_convert(policy, fake_svg_data, ImageFormat::Png)
         .expect("decoder-unsupported bytes should not be an error");
 
     assert!(matches!(
@@ -605,8 +679,7 @@ fn decoder_unsupported_is_a_normal_outcome() {
 fn converted_outcome_uses_target_image_format() {
     let bmp_data = create_test_bmp();
     let png_policy = policy(ConversionTarget::Png, None, false);
-    let png_result = png_policy
-        .convert(&bmp_data, ImageFormat::Bmp)
+    let png_result = plan_and_convert(png_policy, &bmp_data, ImageFormat::Bmp)
         .expect("BMP to PNG conversion should succeed");
     assert!(matches!(
         png_result,
@@ -615,8 +688,7 @@ fn converted_outcome_uses_target_image_format() {
 
     let png_data = create_test_rgba_png();
     let webp_policy = policy(ConversionTarget::Webp, None, false);
-    let webp_result = webp_policy
-        .convert(&png_data, ImageFormat::Png)
+    let webp_result = plan_and_convert(webp_policy, &png_data, ImageFormat::Png)
         .expect("PNG to WebP conversion should succeed");
     assert!(matches!(
         webp_result,
@@ -629,7 +701,7 @@ fn corrupt_data_is_an_error_when_conversion_runs() {
     let policy = policy(ConversionTarget::Jpg, None, false);
     let corrupt_data = b"\x89PNG\r\n\x1a\nnot an image at all!!!";
 
-    let result = policy.convert(corrupt_data, ImageFormat::Png);
+    let result = plan_and_convert(policy, corrupt_data, ImageFormat::Png);
 
     assert!(result.is_err(), "corrupt data should return an error");
 }
@@ -639,8 +711,7 @@ fn explicit_quality_reencodes_matching_jpeg() {
     let policy = policy(ConversionTarget::Jpg, Some(85), false);
     let jpeg_data = create_test_rgb_jpeg();
 
-    let result = policy
-        .convert(&jpeg_data, ImageFormat::Jpg)
+    let result = plan_and_convert(policy, &jpeg_data, ImageFormat::Jpg)
         .expect("explicit JPEG quality should re-encode matching JPEG");
 
     assert!(matches!(
@@ -652,12 +723,18 @@ fn explicit_quality_reencodes_matching_jpeg() {
 #[test]
 fn implicit_and_explicit_default_quality_encode_nonmatching_source_identically() {
     let png_data = create_test_rgba_png();
-    let implicit = policy(ConversionTarget::Jpg, None, false)
-        .convert(&png_data, ImageFormat::Png)
-        .expect("implicit JPEG quality should convert PNG");
-    let explicit = policy(ConversionTarget::Jpg, Some(85), false)
-        .convert(&png_data, ImageFormat::Png)
-        .expect("explicit default JPEG quality should convert PNG");
+    let implicit = plan_and_convert(
+        policy(ConversionTarget::Jpg, None, false),
+        &png_data,
+        ImageFormat::Png,
+    )
+    .expect("implicit JPEG quality should convert PNG");
+    let explicit = plan_and_convert(
+        policy(ConversionTarget::Jpg, Some(85), false),
+        &png_data,
+        ImageFormat::Png,
+    )
+    .expect("explicit default JPEG quality should convert PNG");
 
     let ConversionOutcome::Converted(implicit_bytes, ImageFormat::Jpg) = implicit else {
         panic!("expected implicit JPEG conversion");
@@ -671,38 +748,32 @@ fn implicit_and_explicit_default_quality_encode_nonmatching_source_identically()
 #[test]
 fn matching_png_is_always_preserved() {
     let policy = policy(ConversionTarget::Png, None, false);
-    let png_data = create_test_rgba_png();
 
-    let result = policy
-        .convert(&png_data, ImageFormat::Png)
-        .expect("matching PNG should be preserved");
-
-    assert!(matches!(result, ConversionOutcome::PreservedMatchingSource));
+    assert_eq!(
+        policy.plan(ImageFormat::Png),
+        ConversionPlan::PreserveMatchingSource
+    );
 }
 
 #[test]
 fn matching_webp_preservation_depends_on_explicit_encoding() {
     let webp_data = create_test_webp();
     let default_policy = policy(ConversionTarget::Webp, None, false);
-    assert!(matches!(
-        default_policy
-            .convert(&webp_data, ImageFormat::Webp)
-            .expect("default matching WebP should be preserved"),
-        ConversionOutcome::PreservedMatchingSource
-    ));
+    assert_eq!(
+        default_policy.plan(ImageFormat::Webp),
+        ConversionPlan::PreserveMatchingSource
+    );
 
     let quality_policy = policy(ConversionTarget::Webp, Some(85), false);
     assert!(matches!(
-        quality_policy
-            .convert(&webp_data, ImageFormat::Webp)
+        plan_and_convert(quality_policy, &webp_data, ImageFormat::Webp)
             .expect("explicit WebP quality should re-encode matching WebP"),
         ConversionOutcome::Converted(_, ImageFormat::Webp)
     ));
 
     let lossless_policy = policy(ConversionTarget::Webp, None, true);
     assert!(matches!(
-        lossless_policy
-            .convert(&webp_data, ImageFormat::Webp)
+        plan_and_convert(lossless_policy, &webp_data, ImageFormat::Webp)
             .expect("explicit lossless WebP should re-encode matching WebP"),
         ConversionOutcome::Converted(_, ImageFormat::Webp)
     ));
@@ -751,8 +822,7 @@ fn lossless_webp_conversion_produces_decodable_output() {
     let policy = policy(ConversionTarget::Webp, None, true);
     let photo_data = create_photographic_test_image();
 
-    let result = policy
-        .convert(&photo_data, ImageFormat::Png)
+    let result = plan_and_convert(policy, &photo_data, ImageFormat::Png)
         .expect("lossless WebP conversion should succeed");
     let ConversionOutcome::Converted(bytes, ImageFormat::Webp) = result else {
         panic!("expected converted WebP bytes");
@@ -771,15 +841,32 @@ fn policy(target: ConversionTarget, quality: Option<u8>, lossless: bool) -> Conv
     .expect("test conversion request should be valid")
 }
 
+/// Plans conversion for `source_format` through `policy`, asserts that planning
+/// routes to decoding, and executes [`PlannedConversion::convert`] on `data`.
+fn plan_and_convert(
+    policy: ConversionPolicy,
+    data: &[u8],
+    source_format: ImageFormat,
+) -> Result<ConversionOutcome> {
+    let plan = policy.plan(source_format);
+    let ConversionPlan::Decode(planned) = plan else {
+        panic!(
+            "expected ConversionPlan::Decode for {source_format:?} under {policy:?}, got {plan:?}"
+        );
+    };
+    planned.convert(data)
+}
+
 /// Converts `data` through `policy` and returns the encoded bytes, asserting that
-/// conversion ran, reported `expected_target`, and produced bytes of that format.
+/// planning routes to decode, conversion ran, reported `expected_target`, and
+/// produced bytes of that format.
 fn convert_bytes(
     policy: ConversionPolicy,
     data: &[u8],
     source_format: ImageFormat,
     expected_target: ImageFormat,
 ) -> Vec<u8> {
-    let outcome = policy.convert(data, source_format).unwrap_or_else(|error| {
+    let outcome = plan_and_convert(policy, data, source_format).unwrap_or_else(|error| {
         panic!("expected {source_format:?} -> {expected_target:?} to succeed: {error:#}")
     });
     let ConversionOutcome::Converted(bytes, actual_target) = outcome else {

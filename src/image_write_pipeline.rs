@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::conversion::{ConversionOutcome, ConversionPolicy};
+use crate::conversion::{ConversionOutcome, ConversionPlan, ConversionPolicy, PlannedConversion};
 use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
 use crate::image_format::ImageFormat;
@@ -207,8 +207,8 @@ enum PreparationPlan<'policy> {
         role: EmittedImageRole<'policy>,
         conversion_warning: Option<DocumentExtractionWarning>,
     },
-    /// The bytes have to be decoded and re-encoded, so the whole payload is needed.
-    Convert(&'policy ConversionPolicy),
+    /// The bytes have to be inspected and decoded, so the whole payload is needed.
+    Convert(PlannedConversion),
 }
 
 /// Purpose-free result of converting one buffered image under a Conversion policy.
@@ -687,9 +687,9 @@ fn collect_facts(
 ///
 /// GIF routing comes first and keeps the original bytes whether or not conversion
 /// is configured. Without a Conversion policy every other image is preserved. With
-/// one, a source the policy keeps without decoding is preserved, or emitted
+/// one, the policy plans whether the source is preserved, emitted
 /// conversion-skipped beside a warning naming `source_name` when its format cannot
-/// be converted, and anything else has to be converted.
+/// be converted, or buffered for decoding and conversion (ADR-0039).
 fn plan_preparation<'policy>(
     source_name: &str,
     format: ImageFormat,
@@ -713,24 +713,19 @@ fn plan_preparation<'policy>(
         };
     };
 
-    match conversion.outcome_without_decoding(format) {
-        Some(ConversionOutcome::PreservedMatchingSource) => PreparationPlan::Original {
+    match conversion.plan(format) {
+        ConversionPlan::PreserveMatchingSource => PreparationPlan::Original {
             role: EmittedImageRole::Preserved,
             conversion_warning: None,
         },
-        Some(ConversionOutcome::UnsupportedSource(original_format)) => PreparationPlan::Original {
+        ConversionPlan::UnsupportedSource => PreparationPlan::Original {
             role: EmittedImageRole::ConversionSkipped,
             conversion_warning: Some(DocumentExtractionWarning::ConversionSkipped {
                 source_name: source_name.to_string(),
-                format: original_format,
+                format,
             }),
         },
-        // `outcome_without_decoding` never converts and never inspects the bytes, so
-        // it cannot report either outcome below; these arms only keep the match
-        // exhaustive, and treating them as "needs decoding" is the safe reading.
-        Some(ConversionOutcome::Converted(..) | ConversionOutcome::AnimatedSource(_)) | None => {
-            PreparationPlan::Convert(conversion)
-        }
+        ConversionPlan::Decode(planned) => PreparationPlan::Convert(planned),
     }
 }
 
@@ -743,9 +738,9 @@ fn convert_accepted<'policy>(
     source_name: String,
     data: Vec<u8>,
     format: ImageFormat,
-    conversion: &ConversionPolicy,
+    planned: PlannedConversion,
 ) -> ImagePreparation<'policy> {
-    match conversion.convert(&data, format) {
+    match planned.convert(&data) {
         Ok(ConversionOutcome::Converted(converted_bytes, converted_format)) => {
             ImagePreparation::ready(PreparedImage {
                 data: converted_bytes,
@@ -753,11 +748,6 @@ fn convert_accepted<'policy>(
                 role: EmittedImageRole::Converted,
             })
         }
-        Ok(ConversionOutcome::PreservedMatchingSource) => ImagePreparation::ready(PreparedImage {
-            data,
-            format,
-            role: EmittedImageRole::Preserved,
-        }),
         Ok(ConversionOutcome::UnsupportedSource(original_format)) => ImagePreparation::fell_back(
             data,
             original_format,
