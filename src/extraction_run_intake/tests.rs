@@ -44,35 +44,101 @@ fn conversion_policy(
 }
 
 /// Asserts that `args` fail at parse time with the exact `clap` error kind and
-/// usage exit status 2.
-fn assert_parse_rejection(args: &[&str], expected_kind: clap::error::ErrorKind) {
+/// usage exit status 2, returning the error for callers that also inspect its
+/// rendered wording.
+#[track_caller]
+fn assert_parse_rejection(args: &[&str], expected_kind: clap::error::ErrorKind) -> clap::Error {
     let error = Args::try_parse_from(args).expect_err("invalid arguments should not parse");
     assert_eq!(error.kind(), expected_kind, "{args:?}");
     assert_eq!(error.exit_code(), 2, "{args:?}");
+    error
 }
 
-/// Builds the request intake should produce for a run naming only `book.epub`.
+/// Expected [`ExtractionRunRequest`] starting from the no-flags defaults for one or
+/// more inputs.
 ///
-/// The request is compared whole, so a test also proves that the flags it passes
-/// changed nothing besides the policy it names. Recursion and the output
-/// directory are left at their no-flags values; the inputs test spells its own.
-fn expected_for_book(
+/// The request is compared whole, so a test proves both that the flags it passes
+/// reach their intended fields and that every other field stays at its default.
+struct ExpectedRequest {
+    inputs: Vec<PathBuf>,
+    recursive: bool,
+    output: Option<PathBuf>,
     epub_filter: EpubFilter,
+    keep_duplicate_epubs: bool,
     epub_cover_policy: Option<EpubCoverPolicy>,
     image_write_policy: ImageWritePolicy,
-) -> ExtractionRunRequest {
-    ExtractionRunRequest::new(
-        vec![PathBuf::from("book.epub")],
-        false,
-        None,
-        epub_filter,
-        false,
-        epub_cover_policy,
-        image_write_policy,
-    )
 }
 
-/// The Image write policy of a run passing no format, conversion or GIF flags.
+impl ExpectedRequest {
+    /// Starts from the no-flags request for `inputs`.
+    fn for_inputs<const N: usize>(inputs: [&str; N]) -> Self {
+        Self {
+            inputs: inputs.into_iter().map(PathBuf::from).collect(),
+            recursive: false,
+            output: None,
+            epub_filter: EpubFilter::default(),
+            keep_duplicate_epubs: false,
+            epub_cover_policy: None,
+            image_write_policy: accepting_formats(ImageFormat::all_set()),
+        }
+    }
+
+    /// Starts from the no-flags request for a single `book.epub` input.
+    fn for_book() -> Self {
+        Self::for_inputs(["book.epub"])
+    }
+
+    /// Expects recursive directory traversal.
+    fn recursive(mut self) -> Self {
+        self.recursive = true;
+        self
+    }
+
+    /// Expects the given output directory.
+    fn output(mut self, path: &str) -> Self {
+        self.output = Some(PathBuf::from(path));
+        self
+    }
+
+    /// Expects the given EPUB filter.
+    fn epub_filter(mut self, epub_filter: EpubFilter) -> Self {
+        self.epub_filter = epub_filter;
+        self
+    }
+
+    /// Expects duplicate EPUBs to be kept.
+    fn keep_duplicate_epubs(mut self) -> Self {
+        self.keep_duplicate_epubs = true;
+        self
+    }
+
+    /// Expects the given EPUB cover policy.
+    fn epub_cover_policy(mut self, epub_cover_policy: EpubCoverPolicy) -> Self {
+        self.epub_cover_policy = Some(epub_cover_policy);
+        self
+    }
+
+    /// Expects the given Image write policy.
+    fn image_write_policy(mut self, image_write_policy: ImageWritePolicy) -> Self {
+        self.image_write_policy = image_write_policy;
+        self
+    }
+
+    /// Finalizes the expected [`ExtractionRunRequest`].
+    fn build(self) -> ExtractionRunRequest {
+        ExtractionRunRequest::new(
+            self.inputs,
+            self.recursive,
+            self.output,
+            self.epub_filter,
+            self.keep_duplicate_epubs,
+            self.epub_cover_policy,
+            self.image_write_policy,
+        )
+    }
+}
+
+/// The Image write policy of a run passing no conversion or GIF flags.
 fn accepting_formats(allowed_formats: HashSet<ImageFormat>) -> ImageWritePolicy {
     ImageWritePolicy::new(allowed_formats, None, None)
 }
@@ -91,15 +157,9 @@ fn combines_positional_and_named_inputs() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        ExtractionRunRequest::new(
-            vec![PathBuf::from("first.docx"), PathBuf::from("second.docx")],
-            false,
-            Some(PathBuf::from("output")),
-            EpubFilter::default(),
-            false,
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_inputs(["first.docx", "second.docx"])
+            .output("output")
+            .build()
     );
 }
 
@@ -110,15 +170,7 @@ fn named_input_accepts_multiple_paths() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        ExtractionRunRequest::new(
-            vec![PathBuf::from("first.docx"), PathBuf::from("second.docx")],
-            false,
-            None,
-            EpubFilter::default(),
-            false,
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_inputs(["first.docx", "second.docx"]).build()
     );
 }
 
@@ -132,15 +184,7 @@ fn defaults_to_current_directory_when_inputs_are_empty() {
     );
     assert_eq!(
         prepared.request,
-        ExtractionRunRequest::new(
-            vec![PathBuf::from(FALLBACK_DIRECTORY)],
-            false,
-            None,
-            EpubFilter::default(),
-            false,
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_inputs([FALLBACK_DIRECTORY]).build()
     );
 }
 
@@ -151,15 +195,7 @@ fn recursive_reaches_the_extraction_run_request() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        ExtractionRunRequest::new(
-            vec![PathBuf::from("book.epub")],
-            true,
-            None,
-            EpubFilter::default(),
-            false,
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_book().recursive().build()
     );
 }
 
@@ -170,15 +206,7 @@ fn keep_duplicates_reaches_the_extraction_run_request() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        ExtractionRunRequest::new(
-            vec![PathBuf::from("book.epub")],
-            false,
-            None,
-            EpubFilter::default(),
-            true,
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_book().keep_duplicate_epubs().build()
     );
 }
 
@@ -236,11 +264,12 @@ fn parses_requested_formats_including_aliases() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            accepting_formats(HashSet::from([ImageFormat::Png, ImageFormat::Jpg])),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(accepting_formats(HashSet::from([
+                ImageFormat::Png,
+                ImageFormat::Jpg,
+            ])))
+            .build()
     );
 }
 
@@ -260,15 +289,12 @@ fn formats_before_the_input_leaves_the_input_positional() {
         );
         assert_eq!(
             prepared.request,
-            ExtractionRunRequest::new(
-                vec![PathBuf::from("file.docx")],
-                false,
-                None,
-                EpubFilter::default(),
-                false,
-                None,
-                accepting_formats(HashSet::from([ImageFormat::Png, ImageFormat::Jpg])),
-            ),
+            ExpectedRequest::for_inputs(["file.docx"])
+                .image_write_policy(accepting_formats(HashSet::from([
+                    ImageFormat::Png,
+                    ImageFormat::Jpg,
+                ])))
+                .build(),
             "{flag} should take exactly one comma-separated value"
         );
     }
@@ -282,15 +308,13 @@ fn repeated_formats_flags_accumulate() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            accepting_formats(HashSet::from([
+        ExpectedRequest::for_book()
+            .image_write_policy(accepting_formats(HashSet::from([
                 ImageFormat::Png,
                 ImageFormat::Jpg,
                 ImageFormat::Gif,
-            ])),
-        )
+            ])))
+            .build()
     );
 }
 
@@ -311,21 +335,19 @@ fn formats_requires_a_value() {
 /// run widened to every format, the opposite of a filter. See ADR-0027.
 #[test]
 fn rejects_an_unrecognized_format_at_parse_time() {
-    let error = Args::try_parse_from(["test", "book.epub", "--formats", "pgn"])
-        .expect_err("an unrecognized format should not parse");
+    let error = assert_parse_rejection(
+        &["test", "book.epub", "--formats", "pgn"],
+        clap::error::ErrorKind::InvalidValue,
+    );
 
-    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-    assert_eq!(error.exit_code(), 2);
     let rendered = error.to_string();
     assert!(
         rendered.contains("invalid value 'pgn' for '--formats <FORMATS>'"),
-        "the error should name the token and the flag:
-{rendered}"
+        "the error should name the token and the flag:\n{rendered}"
     );
     assert!(
         rendered.contains("[possible values: jpg, png, gif, bmp, tiff, svg, wmf, emf, webp, ico]"),
-        "the error should list every canonical format name:
-{rendered}"
+        "the error should list every canonical format name:\n{rendered}"
     );
 }
 
@@ -336,12 +358,9 @@ fn rejects_an_unrecognized_format_at_parse_time() {
 #[test]
 fn rejects_an_unrecognized_format_among_recognized_ones() {
     for value in ["png,pgn,jpg", "png,"] {
-        let error = Args::try_parse_from(["test", "book.epub", "--formats", value])
-            .expect_err("every format token should have to parse");
-        assert_eq!(
-            error.kind(),
+        assert_parse_rejection(
+            &["test", "book.epub", "--formats", value],
             clap::error::ErrorKind::InvalidValue,
-            "--formats {value} should be an invalid value"
         );
     }
 }
@@ -353,11 +372,9 @@ fn gif_only_builds_a_gif_only_policy() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            accepting_formats(HashSet::from([ImageFormat::Gif])),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(accepting_formats(HashSet::from([ImageFormat::Gif])))
+            .build()
     );
 }
 
@@ -374,13 +391,7 @@ fn gif_only_conflicts_with_formats() {
         ["test", "book.epub", "-f", "png,jpg", "-g"],
         ["test", "book.epub", "-g", "-f", "gif"],
     ] {
-        let error = Args::try_parse_from(args).expect_err("the two flags should conflict");
-        assert_eq!(
-            error.kind(),
-            clap::error::ErrorKind::ArgumentConflict,
-            "{args:?}"
-        );
-        assert_eq!(error.exit_code(), 2, "{args:?}");
+        assert_parse_rejection(&args, clap::error::ErrorKind::ArgumentConflict);
     }
 }
 
@@ -401,11 +412,13 @@ fn builds_default_conversion_policy() {
         assert!(prepared.defaulted_input.is_none(), "--convert {spelling}");
         assert_eq!(
             prepared.request,
-            expected_for_book(
-                EpubFilter::default(),
-                None,
-                ImageWritePolicy::new(ImageFormat::all_set(), Some(conversion), None),
-            ),
+            ExpectedRequest::for_book()
+                .image_write_policy(ImageWritePolicy::new(
+                    ImageFormat::all_set(),
+                    Some(conversion),
+                    None,
+                ))
+                .build(),
             "--convert {spelling}"
         );
     }
@@ -437,11 +450,13 @@ fn quality_override_reaches_conversion_policy() {
         );
         assert_eq!(
             prepared.request,
-            expected_for_book(
-                EpubFilter::default(),
-                None,
-                ImageWritePolicy::new(ImageFormat::all_set(), Some(conversion), None),
-            ),
+            ExpectedRequest::for_book()
+                .image_write_policy(ImageWritePolicy::new(
+                    ImageFormat::all_set(),
+                    Some(conversion),
+                    None,
+                ))
+                .build(),
             "--convert {spelling} --quality {quality_arg}"
         );
     }
@@ -456,11 +471,13 @@ fn lossless_webp_reaches_conversion_policy() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(ImageFormat::all_set(), Some(conversion), None),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(ImageWritePolicy::new(
+                ImageFormat::all_set(),
+                Some(conversion),
+                None,
+            ))
+            .build()
     );
 }
 
@@ -510,11 +527,9 @@ fn cover_only_builds_the_cover_only_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            Some(EpubCoverPolicy::CoverOnly),
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_book()
+            .epub_cover_policy(EpubCoverPolicy::CoverOnly)
+            .build()
     );
 }
 
@@ -524,11 +539,9 @@ fn cover_fallback_builds_the_cover_then_normal_images_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            Some(EpubCoverPolicy::CoverThenNormalImages),
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_book()
+            .epub_cover_policy(EpubCoverPolicy::CoverThenNormalImages)
+            .build()
     );
 }
 
@@ -545,14 +558,12 @@ fn title_and_author_reach_the_epub_filter() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter {
+        ExpectedRequest::for_book()
+            .epub_filter(EpubFilter {
                 title: Some("Magic".to_string()),
                 author: Some("Tester".to_string()),
-            },
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+            })
+            .build()
     );
 }
 
@@ -562,11 +573,13 @@ fn gif_output_reaches_the_image_write_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(ImageFormat::all_set(), None, Some(PathBuf::from("gifs"))),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(ImageWritePolicy::new(
+                ImageFormat::all_set(),
+                None,
+                Some(PathBuf::from("gifs")),
+            ))
+            .build()
     );
 }
 
@@ -577,15 +590,13 @@ fn gif_only_and_gif_output_compose_in_image_write_policy() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(
+        ExpectedRequest::for_book()
+            .image_write_policy(ImageWritePolicy::new(
                 HashSet::from([ImageFormat::Gif]),
                 None,
                 Some(PathBuf::from("gifs")),
-            ),
-        )
+            ))
+            .build()
     );
 }
 
@@ -678,12 +689,12 @@ fn max_image_size_reaches_the_image_write_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(ImageFormat::all_set(), None, None)
-                .with_image_size_limit("67108864".parse().expect("test limit should parse")),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(
+                ImageWritePolicy::new(ImageFormat::all_set(), None, None)
+                    .with_image_size_limit("67108864".parse().expect("test limit should parse")),
+            )
+            .build()
     );
 }
 
@@ -710,14 +721,10 @@ fn max_image_size_defaults_to_256_mebibytes() {
 #[test]
 fn rejects_an_unusable_max_image_size_at_parse_time() {
     for value in ["0", "256MB", "1.5G", "big", "99999999999G"] {
-        let error = Args::try_parse_from(["test", "book.epub", "--max-image-size", value])
-            .expect_err("an unusable size limit should not parse");
-        assert_eq!(
-            error.kind(),
+        let error = assert_parse_rejection(
+            &["test", "book.epub", "--max-image-size", value],
             clap::error::ErrorKind::ValueValidation,
-            "--max-image-size {value} should be a validation error"
         );
-        assert_eq!(error.exit_code(), 2);
         let rendered = error.to_string();
         assert!(
             rendered.contains(&format!(
