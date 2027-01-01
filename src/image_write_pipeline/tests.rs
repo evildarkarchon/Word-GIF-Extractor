@@ -1187,14 +1187,33 @@ fn limit_of(text: &str) -> ImageSizeLimit {
     text.parse().expect("test size limit should parse")
 }
 
-/// Returns a PNG-identified payload of `len` bytes whose tail varies with `seed`.
-fn png_of_len(len: usize, seed: u8) -> Vec<u8> {
+/// Returns a payload of `len` bytes starting with `header`, followed by a
+/// deterministic tail that varies with `seed`.
+fn seeded_payload(header: &[u8], len: usize, seed: u8) -> Vec<u8> {
     let mut payload = vec![0; len];
-    payload[..MINIMAL_PNG.len()].copy_from_slice(MINIMAL_PNG);
-    for (index, byte) in payload[MINIMAL_PNG.len()..].iter_mut().enumerate() {
+    payload[..header.len()].copy_from_slice(header);
+    for (index, byte) in payload[header.len()..].iter_mut().enumerate() {
         *byte = ((index % 251) as u8).wrapping_add(seed);
     }
     payload
+}
+
+/// Returns a PNG-identified payload of `len` bytes whose tail varies with `seed`.
+fn png_of_len(len: usize, seed: u8) -> Vec<u8> {
+    seeded_payload(MINIMAL_PNG, len, seed)
+}
+
+/// Returns a GIF-identified payload of `len` bytes whose tail varies with `seed`.
+fn gif_of_len(len: usize, seed: u8) -> Vec<u8> {
+    seeded_payload(b"GIF89a", len, seed)
+}
+
+/// Returns an EMF-identified payload of `len` bytes whose tail varies with `seed`.
+fn emf_of_len(len: usize, seed: u8) -> Vec<u8> {
+    let mut header = [0; 44];
+    header[..4].copy_from_slice(b"\x01\x00\x00\x00");
+    header[40..44].copy_from_slice(b" EMF");
+    seeded_payload(&header, len, seed)
 }
 
 /// Proves a normal image past the Image size limit warns and takes no place in the
@@ -1365,32 +1384,12 @@ fn unidentified_required_cover_past_the_size_limit_orders_warnings_and_writes_no
     );
 }
 
-/// Returns a GIF-identified payload of `len` bytes whose tail varies with `seed`.
-fn gif_of_len(len: usize, seed: u8) -> Vec<u8> {
-    let mut payload = vec![0; len];
-    payload[..6].copy_from_slice(b"GIF89a");
-    for (index, byte) in payload[6..].iter_mut().enumerate() {
-        *byte = ((index % 251) as u8).wrapping_add(seed);
-    }
-    payload
-}
-
-/// Returns an EMF-identified payload of `len` bytes whose tail varies with `seed`.
-fn emf_of_len(len: usize, seed: u8) -> Vec<u8> {
-    let mut payload = vec![0; len];
-    payload[..4].copy_from_slice(b"\x01\x00\x00\x00");
-    payload[40..44].copy_from_slice(b" EMF");
-    for (index, byte) in payload[44..].iter_mut().enumerate() {
-        *byte = ((index % 251) as u8).wrapping_add(seed);
-    }
-    payload
-}
-
-/// Encodes a decodable PNG larger than Archive image discovery's 1,027-byte
-/// evidence window so conversion must keep reading past identification.
-fn decodable_png_past_evidence_window() -> Vec<u8> {
+/// Encodes a deterministic decodable PNG whose byte length exceeds both Archive
+/// image discovery's 1,027-byte evidence window and one 64 KiB streaming chunk,
+/// so a single-chunk streamed write could never pass undetected.
+fn decodable_png_past_streaming_chunk() -> Vec<u8> {
     let mut state: u32 = 0x1234_5678;
-    let image = image::RgbImage::from_fn(64, 64, |_, _| {
+    let image = image::RgbImage::from_fn(180, 180, |_, _| {
         let mut next_byte = || {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (state >> 24) as u8
@@ -1403,23 +1402,24 @@ fn decodable_png_past_evidence_window() -> Vec<u8> {
         .expect("test PNG should encode");
     let bytes = encoded.into_inner();
     assert!(
-        bytes.len() > 1027,
-        "decodable test PNG ({} bytes) must exceed the 1,027-byte evidence window",
+        bytes.len() > 1_027 + 65_536,
+        "decodable test PNG ({} bytes) must exceed the 1,027-byte evidence window plus one 64 KiB streaming chunk",
         bytes.len()
     );
     bytes
 }
 
 /// Visits a priming image followed by a second image read through
-/// [`DiskWatchingReader`], returning the pipeline facts and the largest byte size
-/// the watched output file reached while the second source still had unread bytes.
+/// [`DiskWatchingReader`], returning the pipeline facts and the watcher so callers
+/// can inspect whether the watched output file appeared or grew while unread bytes
+/// remained.
 fn visit_second_watching_disk(
     policy: ImageWritePolicy,
     placement: &OutputPlacement,
     first: (ArchiveImageSource, Vec<u8>),
     second: (ArchiveImageSource, Vec<u8>),
     watched_output: PathBuf,
-) -> (DocumentExtractionFacts, u64) {
+) -> (DocumentExtractionFacts, DiskWatchingReader) {
     let pipeline = ImageWritePipeline::new(policy);
     let mut first_reader = Cursor::new(first.1);
     let mut second_reader = DiskWatchingReader::new(second.1, watched_output);
@@ -1430,7 +1430,7 @@ fn visit_second_watching_disk(
             Ok(())
         })
         .expect("both test sources should be emitted");
-    (result, second_reader.largest_seen())
+    (result, second_reader)
 }
 
 /// Proves ADR-0030's five streaming-versus-buffering policy/format cases through
@@ -1442,90 +1442,83 @@ fn write_from_streams_kept_bytes_and_buffers_only_real_conversions() {
     // buffered output flushes to disk before the reader reaches end-of-file.
     const STREAMED_PAYLOAD_LEN: usize = 150_000;
 
+    #[track_caller]
+    fn assert_streamed_unchanged(
+        label: &str,
+        policy: ImageWritePolicy,
+        output_dir: &Path,
+        second: (ArchiveImageSource, Vec<u8>),
+        watched: &Path,
+    ) -> DocumentExtractionFacts {
+        let (source, payload) = second;
+        let (result, watcher) = visit_second_watching_disk(
+            policy,
+            &OutputPlacement::new(output_dir, "sample"),
+            named_source(MINIMAL_PNG, "word/media/first.png"),
+            (source, payload.clone()),
+            watched.to_path_buf(),
+        );
+        assert!(
+            watcher.saw_output_file(),
+            "{label} should create its output file while unread bytes remain"
+        );
+        assert!(
+            watcher.largest_seen() > 0 && watcher.largest_seen() < payload.len() as u64,
+            "{label} should stream while unread bytes remain (saw {})",
+            watcher.largest_seen()
+        );
+        assert_eq!(result.tally().emitted(), 2);
+        assert_eq!(result.tally().converted(), 0);
+        assert_eq!(fs::read(watched).unwrap(), payload);
+        result
+    }
+
     let temp_dir = temp_test_dir("pipeline", "streaming-routing");
 
     // 1. Unconfigured policy: PNG streams directly to disk.
     let unconfigured_dir = temp_dir.join("unconfigured");
-    let unconfigured_payload = png_of_len(STREAMED_PAYLOAD_LEN, 1);
-    let unconfigured_watched = unconfigured_dir.join("sample_2.png");
-    let (result, largest_seen) = visit_second_watching_disk(
+    let result = assert_streamed_unchanged(
+        "unconfigured PNG",
         preparation_policy(None, None),
-        &OutputPlacement::new(&unconfigured_dir, "sample"),
-        named_source(MINIMAL_PNG, "word/media/first.png"),
-        named_source(unconfigured_payload.clone(), "word/media/second.png"),
-        unconfigured_watched.clone(),
+        &unconfigured_dir,
+        named_source(png_of_len(STREAMED_PAYLOAD_LEN, 1), "word/media/second.png"),
+        &unconfigured_dir.join("sample_2.png"),
     );
-    assert!(
-        largest_seen > 0 && largest_seen < unconfigured_payload.len() as u64,
-        "unconfigured PNG should stream while unread bytes remain (saw {largest_seen})"
-    );
-    assert_eq!(result.tally().emitted(), 2);
-    assert_eq!(result.tally().converted(), 0);
     assert!(result.warnings().is_empty());
-    assert_eq!(
-        fs::read(&unconfigured_watched).unwrap(),
-        unconfigured_payload
-    );
 
     // 2. Routed GIF under conversion: GIF streams to its destination without converting.
     let routed_output_dir = temp_dir.join("routed-gif/images");
     let routed_gif_dir = temp_dir.join("routed-gif/gifs");
-    let routed_gif = gif_of_len(STREAMED_PAYLOAD_LEN, 2);
-    let routed_watched = routed_gif_dir.join("sample_2.gif");
-    let (result, largest_seen) = visit_second_watching_disk(
+    let result = assert_streamed_unchanged(
+        "routed GIF under conversion",
         preparation_policy(Some(ConversionTarget::Png), Some(routed_gif_dir.clone())),
-        &OutputPlacement::new(&routed_output_dir, "sample"),
-        named_source(MINIMAL_PNG, "word/media/first.png"),
-        named_source(routed_gif.clone(), "word/media/second.gif"),
-        routed_watched.clone(),
+        &routed_output_dir,
+        named_source(gif_of_len(STREAMED_PAYLOAD_LEN, 2), "word/media/second.gif"),
+        &routed_gif_dir.join("sample_2.gif"),
     );
-    assert!(
-        largest_seen > 0 && largest_seen < routed_gif.len() as u64,
-        "routed GIF under conversion should stream while unread bytes remain (saw {largest_seen})"
-    );
-    assert_eq!(result.tally().emitted(), 2);
     assert_eq!(result.tally().gifs_routed(), 1);
-    assert_eq!(result.tally().converted(), 0);
     assert!(result.warnings().is_empty());
-    assert_eq!(fs::read(&routed_watched).unwrap(), routed_gif);
 
     // 3. Matching conversion target: PNG matching PNG target streams without converting.
     let matching_dir = temp_dir.join("matching-target");
-    let matching_payload = png_of_len(STREAMED_PAYLOAD_LEN, 3);
-    let matching_watched = matching_dir.join("sample_2.png");
-    let (result, largest_seen) = visit_second_watching_disk(
+    let result = assert_streamed_unchanged(
+        "matching target PNG",
         preparation_policy(Some(ConversionTarget::Png), None),
-        &OutputPlacement::new(&matching_dir, "sample"),
-        named_source(MINIMAL_PNG, "word/media/first.png"),
-        named_source(matching_payload.clone(), "word/media/second.png"),
-        matching_watched.clone(),
+        &matching_dir,
+        named_source(png_of_len(STREAMED_PAYLOAD_LEN, 3), "word/media/second.png"),
+        &matching_dir.join("sample_2.png"),
     );
-    assert!(
-        largest_seen > 0 && largest_seen < matching_payload.len() as u64,
-        "matching target PNG should stream while unread bytes remain (saw {largest_seen})"
-    );
-    assert_eq!(result.tally().emitted(), 2);
-    assert_eq!(result.tally().converted(), 0);
     assert!(result.warnings().is_empty());
-    assert_eq!(fs::read(&matching_watched).unwrap(), matching_payload);
 
     // 4. Unconvertible format under conversion: EMF streams and records ConversionSkipped.
     let unconvertible_dir = temp_dir.join("unconvertible");
-    let unconvertible_payload = emf_of_len(STREAMED_PAYLOAD_LEN, 4);
-    let unconvertible_watched = unconvertible_dir.join("sample_2.emf");
-    let (result, largest_seen) = visit_second_watching_disk(
+    let result = assert_streamed_unchanged(
+        "unconvertible EMF",
         preparation_policy(Some(ConversionTarget::Png), None),
-        &OutputPlacement::new(&unconvertible_dir, "sample"),
-        named_source(MINIMAL_PNG, "word/media/first.png"),
-        named_source(unconvertible_payload.clone(), "word/media/second.emf"),
-        unconvertible_watched.clone(),
+        &unconvertible_dir,
+        named_source(emf_of_len(STREAMED_PAYLOAD_LEN, 4), "word/media/second.emf"),
+        &unconvertible_dir.join("sample_2.emf"),
     );
-    assert!(
-        largest_seen > 0 && largest_seen < unconvertible_payload.len() as u64,
-        "unconvertible EMF should stream while unread bytes remain (saw {largest_seen})"
-    );
-    assert_eq!(result.tally().emitted(), 2);
-    assert_eq!(result.tally().converted(), 0);
     assert_eq!(result.tally().conversion_skipped(), 1);
     assert_eq!(
         result.warnings(),
@@ -1534,24 +1527,25 @@ fn write_from_streams_kept_bytes_and_buffers_only_real_conversions() {
             format: ImageFormat::Emf,
         }]
     );
-    assert_eq!(
-        fs::read(&unconvertible_watched).unwrap(),
-        unconvertible_payload
-    );
 
     // 5. Convertible mismatch: decodable PNG converting to JPG buffers whole before writing.
     let convertible_dir = temp_dir.join("convertible-mismatch");
-    let convertible_png = decodable_png_past_evidence_window();
+    let convertible_png = decodable_png_past_streaming_chunk();
     let convertible_watched = convertible_dir.join("sample_2.jpg");
-    let (result, largest_seen) = visit_second_watching_disk(
+    let (result, watcher) = visit_second_watching_disk(
         preparation_policy(Some(ConversionTarget::Jpg), None),
         &OutputPlacement::new(&convertible_dir, "sample"),
         named_source(b"\xFF\xD8\xFF\xE0first".as_slice(), "word/media/first.jpg"),
         named_source(convertible_png, "word/media/second.png"),
         convertible_watched.clone(),
     );
+    assert!(
+        !watcher.saw_output_file(),
+        "convertible PNG mismatch must not create output while unread bytes remain"
+    );
     assert_eq!(
-        largest_seen, 0,
+        watcher.largest_seen(),
+        0,
         "convertible PNG mismatch must buffer whole before writing output"
     );
     assert_eq!(result.tally().emitted(), 2);
