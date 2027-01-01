@@ -1,5 +1,12 @@
 # Keep an animated GIF unconverted
 
+> **Amended by ADR-0039.** `ConversionPolicy::outcome_without_decoding` is
+> replaced by `ConversionPolicy::plan`, which returns
+> `ConversionPlan::Decode(PlannedConversion)` when a source must be buffered
+> for byte-level inspection and decoding, and `ConversionPolicy::convert`
+> moves onto `PlannedConversion::convert`. All animated-GIF detection rules
+> and `ConversionOutcome::AnimatedSource(ImageFormat)` stand unchanged.
+
 The 2026-11-14 audit (L7) found that `--convert` turned an animated GIF into its first frame. Every conversion target is encoded from one still image, decoded with `image::load_from_memory`, which reads a GIF's first frame only. A module comment in `src/conversion.rs` noted it. Users were never told, and the README said nothing. For a tool that began as a GIF extractor, a run that drops every frame but the first without a word is a poor default.
 
 ## Decision
