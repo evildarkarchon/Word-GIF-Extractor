@@ -6,8 +6,9 @@ use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageFormat as EncodedImageFormat, Rgba, RgbaImage};
 use std::io::Cursor;
 
-/// Creates a 2x2 RGBA PNG with transparent pixels for alpha compositing tests
-fn create_test_rgba_png() -> Vec<u8> {
+/// Creates a 2x2 RGBA test image with opaque, semi-transparent, and fully
+/// transparent pixels encoded in `encoded`.
+fn create_test_rgba_image(encoded: EncodedImageFormat) -> Vec<u8> {
     let mut img = RgbaImage::new(2, 2);
     img.put_pixel(0, 0, Rgba([255, 0, 0, 255])); // red, opaque
     img.put_pixel(1, 0, Rgba([0, 255, 0, 128])); // green, 50% alpha
@@ -16,24 +17,7 @@ fn create_test_rgba_png() -> Vec<u8> {
 
     let dynamic = DynamicImage::ImageRgba8(img);
     let mut buf = Cursor::new(Vec::new());
-    dynamic.write_to(&mut buf, EncodedImageFormat::Png).unwrap();
-    buf.into_inner()
-}
-
-/// Creates a 2x2 RGBA TIFF with transparent and opaque pixels for non-PNG alpha
-/// conversion tests.
-fn create_test_rgba_tiff() -> Vec<u8> {
-    let mut img = RgbaImage::new(2, 2);
-    img.put_pixel(0, 0, Rgba([255, 0, 0, 255])); // red, opaque
-    img.put_pixel(1, 0, Rgba([0, 255, 0, 128])); // green, 50% alpha
-    img.put_pixel(0, 1, Rgba([0, 0, 255, 0])); // blue, fully transparent
-    img.put_pixel(1, 1, Rgba([255, 255, 255, 255])); // white, opaque
-
-    let dynamic = DynamicImage::ImageRgba8(img);
-    let mut buf = Cursor::new(Vec::new());
-    dynamic
-        .write_to(&mut buf, EncodedImageFormat::Tiff)
-        .unwrap();
+    dynamic.write_to(&mut buf, encoded).unwrap();
     buf.into_inner()
 }
 
@@ -307,7 +291,7 @@ fn test_jpeg_quality_85() {
 
 #[test]
 fn test_png_preserves_alpha() {
-    let tiff_data = create_test_rgba_tiff();
+    let tiff_data = create_test_rgba_image(EncodedImageFormat::Tiff);
     let output = convert_bytes(
         policy(ConversionTarget::Png, None, false),
         &tiff_data,
@@ -363,7 +347,7 @@ fn test_webp_lossy_smaller_than_lossless() {
 
 #[test]
 fn test_webp_lossy_encoding() {
-    let png_data = create_test_rgba_png();
+    let png_data = create_test_rgba_image(EncodedImageFormat::Png);
     let webp_bytes = convert_bytes(
         policy(ConversionTarget::Webp, None, false),
         &png_data,
@@ -381,7 +365,10 @@ fn test_webp_lossy_encoding() {
 fn test_format_matrix() {
     let sources = [
         (ImageFormat::Jpg, create_test_rgb_jpeg()),
-        (ImageFormat::Png, create_test_rgba_png()),
+        (
+            ImageFormat::Png,
+            create_test_rgba_image(EncodedImageFormat::Png),
+        ),
         (ImageFormat::Gif, create_test_gif()),
         (ImageFormat::Bmp, create_test_bmp()),
         (ImageFormat::Tiff, create_test_tiff()),
@@ -567,7 +554,7 @@ fn lossy_webp_alpha_follows_the_source() {
 #[test]
 fn conversion_policy_converts_supported_source() {
     let policy = policy(ConversionTarget::Jpg, None, false);
-    let png_data = create_test_rgba_png();
+    let png_data = create_test_rgba_image(EncodedImageFormat::Png);
 
     let result = plan_and_convert(policy, &png_data, ImageFormat::Png)
         .expect("PNG to JPEG conversion should succeed");
@@ -686,7 +673,7 @@ fn converted_outcome_uses_target_image_format() {
         ConversionOutcome::Converted(_, ImageFormat::Png)
     ));
 
-    let png_data = create_test_rgba_png();
+    let png_data = create_test_rgba_image(EncodedImageFormat::Png);
     let webp_policy = policy(ConversionTarget::Webp, None, false);
     let webp_result = plan_and_convert(webp_policy, &png_data, ImageFormat::Png)
         .expect("PNG to WebP conversion should succeed");
@@ -722,7 +709,7 @@ fn explicit_quality_reencodes_matching_jpeg() {
 
 #[test]
 fn implicit_and_explicit_default_quality_encode_nonmatching_source_identically() {
-    let png_data = create_test_rgba_png();
+    let png_data = create_test_rgba_image(EncodedImageFormat::Png);
     let implicit = plan_and_convert(
         policy(ConversionTarget::Jpg, None, false),
         &png_data,

@@ -83,6 +83,20 @@ impl ConversionMode {
             Self::WebpLossy { .. } | Self::WebpLossless => ImageFormat::Webp,
         }
     }
+
+    /// Returns whether matching source bytes should bypass codec work.
+    fn preserves_matching_source(self) -> bool {
+        match self {
+            Self::Jpeg {
+                reencode_matching, ..
+            }
+            | Self::WebpLossy {
+                reencode_matching, ..
+            } => !reencode_matching,
+            Self::Png => true,
+            Self::WebpLossless => false,
+        }
+    }
 }
 
 /// A validated target encoding and its matching-source preservation behavior.
@@ -192,7 +206,7 @@ impl ConversionPolicy {
     /// calls this before reading the payload so preserved and unconvertible
     /// sources stream unchanged without buffering.
     pub(crate) fn plan(&self, source_format: ImageFormat) -> ConversionPlan {
-        if source_format == self.mode.target_format() && self.preserves_matching_source() {
+        if source_format == self.mode.target_format() && self.mode.preserves_matching_source() {
             return ConversionPlan::PreserveMatchingSource;
         }
 
@@ -204,20 +218,6 @@ impl ConversionPolicy {
             mode: self.mode,
             source_format,
         })
-    }
-
-    /// Returns whether matching source bytes should bypass codec work.
-    fn preserves_matching_source(&self) -> bool {
-        match self.mode {
-            ConversionMode::Jpeg {
-                reencode_matching, ..
-            }
-            | ConversionMode::WebpLossy {
-                reencode_matching, ..
-            } => !reencode_matching,
-            ConversionMode::Png => true,
-            ConversionMode::WebpLossless => false,
-        }
     }
 }
 
