@@ -1,18 +1,17 @@
 //! The Document search surface — what Document discovery can observe about the world it searches.
 //!
 //! This seam sits between Document discovery and the world, so discovery can be
-//! tested against a declared surface with no disk behind it; ADR-0031 keeps the
-//! seam and this vocabulary. The vocabulary below is owned by this crate rather
-//! than borrowed from `walkdir` and `std::fs` for a mechanical reason: `walkdir::Error`, `std::fs::Metadata`
-//! and `std::fs::DirEntry` have no public constructors, so a surface speaking
-//! those types could never be implemented by anything but the real filesystem.
+//! tested against a declared surface with no disk behind it; ADR-0031 and
+//! ADR-0037 keep the seam and this vocabulary. The vocabulary below is owned by
+//! this crate rather than borrowed from `std::fs` for a mechanical reason:
+//! `std::fs::Metadata` and `std::fs::DirEntry` have no public constructors, so a
+//! surface speaking those types could never be implemented by anything but the
+//! real filesystem.
 
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
-
-use walkdir::WalkDir;
 
 /// What one inspected path is, once its kind has been established.
 ///
@@ -25,7 +24,16 @@ pub(crate) enum InspectedKind {
     Other,
 }
 
-/// One entry yielded by a recursive traversal, before Document discovery inspects it.
+/// How far one directory traversal descends beneath its root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TraversalDepth {
+    /// Yields only direct children of the root without opening child subdirectories.
+    DirectOnly,
+    /// Descends depth-first into every non-link subdirectory beneath the root.
+    Recursive,
+}
+
+/// One entry yielded by a directory traversal, before Document discovery inspects it.
 ///
 /// `is_directory` is the traversal's own classification at enumeration time and
 /// may already be stale by the time the entry is inspected; that staleness is
@@ -67,7 +75,7 @@ impl TraversedEntry {
     }
 }
 
-/// A failure encountered part-way through a recursive traversal.
+/// A failure encountered part-way through a directory traversal.
 ///
 /// The depth is always known even when the path is not, which is what lets
 /// Document discovery attribute a pathless failure to the nearest confirmed parent.
@@ -99,7 +107,7 @@ impl TraversalFailure {
     }
 }
 
-/// One recursive traversal in progress.
+/// One directory traversal in progress.
 ///
 /// This is an object rather than an iterator because `skip_current_dir` mutates
 /// the traversal's own pending work: Document discovery calls it when an entry
@@ -109,10 +117,15 @@ pub(crate) trait DocumentSearchTraversal {
     /// Advances the traversal by one entry or failure, in encounter order.
     ///
     /// The real traversal encounters each directory's contents in
-    /// [`file_name_order`], after any failure to read one of its entries (ADR-0031).
+    /// [`file_name_order`], after any failure to read one of its entries (ADR-0031,
+    /// ADR-0037).
     fn next_entry(&mut self) -> Option<Result<TraversedEntry, TraversalFailure>>;
 
-    /// Abandons the remaining contents of the directory most recently yielded.
+    /// Abandons descent into the directory most recently yielded without opening it.
+    ///
+    /// Calling this after a non-directory entry, after a failure, before any
+    /// entry has been yielded, or when the traversal depth is
+    /// [`TraversalDepth::DirectOnly`] is a harmless no-op.
     fn skip_current_dir(&mut self);
 }
 
@@ -133,21 +146,15 @@ pub(crate) trait DocumentSearchSurface {
     /// target is gone stays distinct from a path that is not there at all.
     fn inspect_without_following(&self, path: &Path) -> io::Result<InspectedKind>;
 
-    /// Lists what one directory directly contains.
+    /// Begins a traversal of one directory at `depth`, excluding the root itself.
     ///
-    /// The outer failure is a failure to open the directory; an inner failure is a
-    /// failure to read one of its entries, and the entry it belonged to is unknown.
-    /// The real surface yields entry failures first and then the entries in
-    /// [`file_name_order`], the same order its traversal uses (ADR-0031).
-    fn read_directory<'surface>(
-        &'surface self,
-        path: &Path,
-    ) -> io::Result<Box<dyn Iterator<Item = io::Result<PathBuf>> + 'surface>>;
-
-    /// Begins a recursive traversal of one directory, excluding the root itself.
+    /// The real surface yields each directory's entry failures first and then
+    /// its entries in [`file_name_order`] across both [`TraversalDepth::DirectOnly`]
+    /// and [`TraversalDepth::Recursive`] (ADR-0031, ADR-0037).
     fn traverse<'surface>(
         &'surface self,
         root: &Path,
+        depth: TraversalDepth,
     ) -> Box<dyn DocumentSearchTraversal + 'surface>;
 }
 
@@ -176,40 +183,54 @@ impl DocumentSearchSurface for FilesystemSearchSurface {
         std::fs::symlink_metadata(path).map(|metadata| Self::kind_of(&metadata))
     }
 
-    fn read_directory<'surface>(
-        &'surface self,
-        path: &Path,
-    ) -> io::Result<Box<dyn Iterator<Item = io::Result<PathBuf>> + 'surface>> {
-        // Collected rather than streamed: the operating system's order is not
-        // stable across filesystems, and Image file emission and deduplication
-        // both decide by first come, so an unsorted listing would let the
-        // filesystem pick which document keeps the unsuffixed names (ADR-0031).
-        let mut entries: Vec<io::Result<PathBuf>> = std::fs::read_dir(path)?
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect();
-        // Failures first, as `walkdir` orders them when it sorts, so the flat
-        // listing and the recursive traversal agree. `sort_by` is stable, so
-        // failures keep their relative order.
-        entries.sort_by(|a, b| match (a, b) {
-            (Ok(a), Ok(b)) => path_name_order(a, b),
-            (Err(_), Err(_)) => Ordering::Equal,
-            (Ok(_), Err(_)) => Ordering::Greater,
-            (Err(_), Ok(_)) => Ordering::Less,
-        });
-        Ok(Box::new(entries.into_iter()))
-    }
-
     fn traverse<'surface>(
         &'surface self,
         root: &Path,
+        depth: TraversalDepth,
     ) -> Box<dyn DocumentSearchTraversal + 'surface> {
-        Box::new(WalkDirTraversal {
-            traversal: WalkDir::new(root)
-                .min_depth(1)
-                .sort_by(|a, b| file_name_order(a.file_name(), b.file_name()))
-                .into_iter(),
-        })
+        Box::new(FilesystemTraversal::new(root, depth))
     }
+}
+
+/// Reads one directory and orders its entries in [`file_name_order`] after any entry failures.
+///
+/// Opening the directory follows a requested root directory link; each entry's
+/// own `file_type` is queried without following symlinks so nested directory
+/// links are never classified as directories to descend into.
+fn read_sorted_directory(
+    dir: &Path,
+    child_depth: usize,
+) -> io::Result<Vec<Result<TraversedEntry, TraversalFailure>>> {
+    // Collected rather than streamed: the operating system's order is not
+    // stable across filesystems, and Image file emission and deduplication
+    // both decide by first come, so an unsorted listing would let the
+    // filesystem pick which document keeps the unsuffixed names (ADR-0031).
+    let mut entries: Vec<Result<TraversedEntry, TraversalFailure>> = std::fs::read_dir(dir)?
+        .map(|entry_result| match entry_result {
+            Ok(entry) => {
+                let path = entry.path();
+                match entry.file_type() {
+                    Ok(file_type) => Ok(TraversedEntry::new(
+                        path,
+                        child_depth,
+                        file_type.is_dir() && !file_type.is_symlink(),
+                    )),
+                    Err(error) => Err(TraversalFailure::new(child_depth, Some(path), error)),
+                }
+            }
+            Err(error) => Err(TraversalFailure::new(child_depth, None, error)),
+        })
+        .collect();
+    // Failures first, before entries ordered by file name, across both direct-only
+    // and recursive traversals (ADR-0031, ADR-0037). `sort_by` is stable, so
+    // failures keep their relative order.
+    entries.sort_by(|a, b| match (a, b) {
+        (Ok(a), Ok(b)) => path_name_order(a.path(), b.path()),
+        (Err(_), Err(_)) => Ordering::Equal,
+        (Ok(_), Err(_)) => Ordering::Greater,
+        (Err(_), Ok(_)) => Ordering::Less,
+    });
+    Ok(entries)
 }
 
 /// Orders two file names the way Document discovery encounters them (ADR-0031).
@@ -240,39 +261,83 @@ fn path_name_order(a: &Path, b: &Path) -> Ordering {
     )
 }
 
-/// The recursive traversal `walkdir` performs, expressed in this crate's vocabulary.
-struct WalkDirTraversal {
-    traversal: walkdir::IntoIter,
+/// The directory queued to open on the next traversal step.
+///
+/// Encoding the traversal root and a yielded child directory as distinct
+/// variants keeps [`DocumentSearchTraversal::skip_current_dir`] structural:
+/// calling it before the first step cannot drop the root.
+enum PendingDirectory {
+    /// The traversal root itself, opened at depth zero on the first step.
+    Root(PathBuf),
+    /// A child directory yielded by the previous step, at its own depth.
+    Child { path: PathBuf, depth: usize },
 }
 
-impl DocumentSearchTraversal for WalkDirTraversal {
+/// The directory traversal [`FilesystemSearchSurface`] performs over `std::fs::read_dir`.
+///
+/// Under [`TraversalDepth::DirectOnly`], child directories are never queued or
+/// opened. Under [`TraversalDepth::Recursive`], descent into a yielded directory
+/// is deferred until the next call to [`DocumentSearchTraversal::next_entry`], so
+/// [`DocumentSearchTraversal::skip_current_dir`] can cancel it before
+/// `std::fs::read_dir` is ever called on an abandoned directory.
+struct FilesystemTraversal {
+    traversal_depth: TraversalDepth,
+    frames: Vec<std::vec::IntoIter<Result<TraversedEntry, TraversalFailure>>>,
+    pending_dir: Option<PendingDirectory>,
+}
+
+impl FilesystemTraversal {
+    /// Starts a traversal queued to open `root` at depth zero on the first step.
+    fn new(root: &Path, traversal_depth: TraversalDepth) -> Self {
+        Self {
+            traversal_depth,
+            frames: Vec::new(),
+            pending_dir: Some(PendingDirectory::Root(root.to_path_buf())),
+        }
+    }
+}
+
+impl DocumentSearchTraversal for FilesystemTraversal {
     fn next_entry(&mut self) -> Option<Result<TraversedEntry, TraversalFailure>> {
-        self.traversal
-            .next()
-            .map(|entry_result| match entry_result {
-                Ok(entry) => Ok(TraversedEntry::new(
-                    entry.path().to_path_buf(),
-                    entry.depth(),
-                    entry.file_type().is_dir(),
-                )),
-                Err(error) => {
-                    let depth = error.depth();
-                    let path = error.path().map(Path::to_path_buf);
-                    // Keep walkdir's own wording rather than unwrapping to the inner
-                    // io error, whose message drops the operation and path context a
-                    // user needs; the kind is carried across separately so the seam
-                    // still speaks one failure vocabulary.
-                    let kind = error
-                        .io_error()
-                        .map_or(io::ErrorKind::Other, io::Error::kind);
-                    let error = io::Error::new(kind, error.to_string());
-                    Err(TraversalFailure::new(depth, path, error))
+        if let Some(pending) = self.pending_dir.take() {
+            let (dir, dir_depth) = match pending {
+                PendingDirectory::Root(path) => (path, 0),
+                PendingDirectory::Child { path, depth } => (path, depth),
+            };
+            match read_sorted_directory(&dir, dir_depth + 1) {
+                Ok(entries) => {
+                    if !entries.is_empty() {
+                        self.frames.push(entries.into_iter());
+                    }
                 }
-            })
+                Err(error) => {
+                    return Some(Err(TraversalFailure::new(dir_depth, Some(dir), error)));
+                }
+            }
+        }
+
+        while let Some(frame) = self.frames.last_mut() {
+            if let Some(item) = frame.next() {
+                if self.traversal_depth == TraversalDepth::Recursive
+                    && let Ok(ref entry) = item
+                    && entry.is_directory()
+                {
+                    self.pending_dir = Some(PendingDirectory::Child {
+                        path: entry.path().to_path_buf(),
+                        depth: entry.depth(),
+                    });
+                }
+                return Some(item);
+            }
+            self.frames.pop();
+        }
+
+        None
     }
 
     fn skip_current_dir(&mut self) {
-        self.traversal.skip_current_dir();
+        self.pending_dir
+            .take_if(|pending| matches!(pending, PendingDirectory::Child { .. }));
     }
 }
 

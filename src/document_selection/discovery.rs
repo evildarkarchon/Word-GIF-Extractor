@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::document_search_surface::{DocumentSearchSurface, InspectedKind};
+use crate::document_search_surface::{DocumentSearchSurface, InspectedKind, TraversalDepth};
 use crate::extraction_run_observation::DocumentDiscoveryScope;
 
 use super::{
@@ -65,7 +65,7 @@ impl RequestedInput {
 /// supported extension, is rejected there: the user named it, so passing over it
 /// in silence would read as though it held nothing (ADR-0028). The same unsupported
 /// file found inside a requested directory is not a document and stays silent.
-/// Recursive failures retain their traversal position and nearest available path.
+/// Traversal failures retain their traversal position and nearest available path.
 /// Requested directory links are followed, while nested directory links are not.
 ///
 /// Every observation of the world is made through `surface`; this function makes
@@ -130,16 +130,22 @@ pub(super) fn discover_documents(
                 }
             };
 
+        let depth = if recursive {
+            TraversalDepth::Recursive
+        } else {
+            TraversalDepth::DirectOnly
+        };
+
         for input in requested_inputs {
             match input {
                 RequestedInput::File(path) => {
                     record_supported(path, CandidateOrigin::Requested, &mut candidates, progress);
                 }
-                RequestedInput::Directory(path) if recursive => {
+                RequestedInput::Directory(path) => {
                     // Index each known directory by traversal depth so truncation leaves
                     // the nearest confirmed parent available when a failure has no path.
                     let mut known_directories = vec![path.clone()];
-                    let mut traversal = surface.traverse(&path);
+                    let mut traversal = surface.traverse(&path, depth);
                     while let Some(entry_result) = traversal.next_entry() {
                         match entry_result {
                             Ok(entry) => {
@@ -195,43 +201,6 @@ pub(super) fn discover_documents(
                                 progress
                                     .discovery_failed(failure_path, failure.error().to_string());
                             }
-                        }
-                    }
-                }
-                RequestedInput::Directory(path) => {
-                    match surface.read_directory(&path) {
-                        Ok(entries) => {
-                            for entry_result in entries {
-                                match entry_result {
-                                    Ok(entry_path) => {
-                                        // Follow nested file links as before, while retaining
-                                        // the inspection error for broken links.
-                                        match surface.inspect(&entry_path) {
-                                            Ok(InspectedKind::File) => {
-                                                record_supported(
-                                                    entry_path,
-                                                    CandidateOrigin::Traversed,
-                                                    &mut candidates,
-                                                    progress,
-                                                );
-                                            }
-                                            Ok(_) => {}
-                                            Err(error) => {
-                                                progress.discovery_failed(
-                                                    entry_path,
-                                                    error.to_string(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                    Err(error) => {
-                                        progress.discovery_failed(path.clone(), error.to_string());
-                                    }
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            progress.discovery_failed(path, error.to_string());
                         }
                     }
                 }

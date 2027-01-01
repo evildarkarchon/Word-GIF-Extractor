@@ -1,5 +1,13 @@
 # Search directories in file-name order
 
+> **Amended by ADR-0037.** `DocumentSearchSurface::read_directory` and the
+> `walkdir` dependency are removed. `FilesystemSearchSurface` now serves both
+> direct-only and recursive searches through a single depth-bounded `traverse`
+> operation backed by a lazy-descent `std::fs::read_dir` stack and one shared
+> error-first `file_name_order` sort. The comparator (Unicode full uppercase
+> fold with exact-byte tie-break), error-first ordering, and the declared test
+> surface's scripted map order all stand.
+
 The 2026-11-14 audit (L3) found that Document discovery took each directory's contents in the order the operating system reports. ADR-0008 wrote that into the Document search surface: a directory listing comes "in the order the world reports" and a traversal yields entries "in encounter order", and the filesystem surface passed `read_dir` and `WalkDir` through unsorted. Encounter order is not cosmetic. Image file emission claims names first come, first served (ADR-0019), so it decides which of two documents sharing an Output placement gets the unsuffixed names. EPUB deduplication keeps the first of two copies, so it also decides which copy is extracted and which is reported as skipped. NTFS lists a directory alphabetically, ignoring case. ext4 lists it in hash order. The first CI run on Linux (M9) showed the consequence: `tests/epub_deduplication_cli.rs` named `a-original.epub` and `b-copy.epub`, Linux encountered the copy first, and the original was the one skipped.
 
 The filesystem surface now sorts. Both the flat listing and the recursive traversal yield each directory's contents in file-name order, and the two use one comparator. The recursive traversal sorts through `WalkDir::sort_by`, which orders one directory's entries before descending into any of them. The flat listing collects `read_dir` and sorts it. A failure to read one entry has no name to sort by. `walkdir` puts such failures ahead of the directory's entries, and the flat listing does the same, so the two listings agree on failures as well as names.
