@@ -375,3 +375,198 @@ fn parent_relative_reference_shares_identity_with_its_resolved_spelling() {
     )
     .expect("resource archive should open");
 }
+
+#[test]
+fn path_absolute_current_directory_and_parent_relative_references_resolve_and_acquire() {
+    let path = temp_epub_path("resource-archive", "relative-reference-acquisition");
+    write_zip_archive(
+        &path,
+        &[
+            ("Images/a.png", b"root"),
+            ("OEBPS/images/a.png", b"current"),
+        ],
+    );
+    EpubResourceArchive::open(
+        &path,
+        &[
+            EpubResourceDeclaration::new("path-absolute", Path::new("/Images/a.png"), "image/png"),
+            EpubResourceDeclaration::new(
+                "current-directory",
+                Path::new("OEBPS/./images/a.png"),
+                "image/png",
+            ),
+            EpubResourceDeclaration::new(
+                "parent-relative",
+                Path::new("OEBPS/../Images/a.png"),
+                "image/png",
+            ),
+        ],
+        |catalog, mut payloads| {
+            let acquired: Vec<_> = catalog
+                .iter()
+                .map(|resource| {
+                    let acquisition = payloads
+                        .acquire(resource, |payload| {
+                            let mut data = Vec::new();
+                            payload.read_to_end(&mut data)?;
+                            Ok(data)
+                        })
+                        .expect("reader operation should succeed");
+                    let ResourceAcquisition::Acquired(data) = acquisition else {
+                        panic!("{} should resolve", resource.id());
+                    };
+                    (resource.id(), resource.manifest_path(), data)
+                })
+                .collect();
+
+            assert_eq!(
+                acquired,
+                [
+                    ("parent-relative", "Images/a.png", b"root".to_vec()),
+                    ("path-absolute", "Images/a.png", b"root".to_vec()),
+                    (
+                        "current-directory",
+                        "OEBPS/images/a.png",
+                        b"current".to_vec()
+                    ),
+                ]
+            );
+        },
+    )
+    .expect("resource archive should open");
+}
+
+#[test]
+fn resolved_path_order_overrides_raw_percent_encoded_and_parent_relative_spellings() {
+    let path = temp_epub_path("resource-archive", "resolved-sort-inversions");
+    write_zip_archive(
+        &path,
+        &[
+            ("OEBPS/images/a.png", b"a"),
+            ("OEBPS/images/z.png", b"z"),
+            ("Z/b.png", b"b"),
+        ],
+    );
+    // Raw, `OEBPS/../Z/b.png` (`.` < `i`) and `OEBPS/images/%7A.png` (`%` < `a`) both
+    // sort before `OEBPS/images/a.png`; resolved, `OEBPS/images/z.png` and `Z/b.png`
+    // both sort after it.
+    EpubResourceArchive::open(
+        &path,
+        &[
+            EpubResourceDeclaration::new(
+                "parent-relative-z",
+                Path::new("OEBPS/../Z/b.png"),
+                "image/png",
+            ),
+            EpubResourceDeclaration::new(
+                "percent-encoded-z",
+                Path::new("OEBPS/images/%7A.png"),
+                "image/png",
+            ),
+            EpubResourceDeclaration::new("plain-a", Path::new("OEBPS/images/a.png"), "image/png"),
+        ],
+        |catalog, _payloads| {
+            let ordered: Vec<_> = catalog
+                .iter()
+                .map(|resource| (resource.id(), resource.manifest_path()))
+                .collect();
+
+            assert_eq!(
+                ordered,
+                [
+                    ("plain-a", "OEBPS/images/a.png"),
+                    ("percent-encoded-z", "OEBPS/images/%7A.png"),
+                    ("parent-relative-z", "Z/b.png"),
+                ]
+            );
+        },
+    )
+    .expect("resource archive should open");
+}
+
+#[test]
+fn missing_and_malformed_percent_resources_format_their_diagnostic_display_text() {
+    let path = temp_epub_path("resource-archive", "unavailable-display-text");
+    write_zip_archive(&path, &[("OEBPS/images/other.png", b"other")]);
+    EpubResourceArchive::open(
+        &path,
+        &[
+            EpubResourceDeclaration::new(
+                "malformed",
+                Path::new("OEBPS/./images/image%ZZ.png"),
+                "image/png",
+            ),
+            EpubResourceDeclaration::new(
+                "missing",
+                Path::new("OEBPS/images/missing.png"),
+                "image/png",
+            ),
+        ],
+        |catalog, mut payloads| {
+            let malformed_acquisition = payloads
+                .acquire(&catalog[0], |_| -> Result<()> {
+                    panic!("a malformed percent escape must not invoke the consumer")
+                })
+                .expect("malformed percent escape should remain non-fatal");
+            let ResourceAcquisition::Unavailable(malformed) = malformed_acquisition else {
+                panic!("malformed percent escape should be unavailable");
+            };
+            assert_eq!(
+                malformed,
+                ResourceUnavailable::InvalidPercentEncoding {
+                    manifest_path: "OEBPS/images/image%ZZ.png".to_string(),
+                    detail: "percent escape at byte 18 must contain two hexadecimal digits"
+                        .to_string(),
+                }
+            );
+            assert_eq!(
+                malformed.to_string(),
+                "Invalid UTF-8 percent encoding in EPUB resource OEBPS/images/image%ZZ.png: \
+                 percent escape at byte 18 must contain two hexadecimal digits"
+            );
+
+            let missing_acquisition = payloads
+                .acquire(&catalog[1], |_| -> Result<()> {
+                    panic!("a missing resource must not invoke the consumer")
+                })
+                .expect("missing resource should remain non-fatal");
+            let ResourceAcquisition::Unavailable(missing) = missing_acquisition else {
+                panic!("missing resource should be unavailable");
+            };
+            assert_eq!(
+                missing,
+                ResourceUnavailable::NotFound {
+                    manifest_path: "OEBPS/images/missing.png".to_string(),
+                }
+            );
+            assert_eq!(
+                missing.to_string(),
+                "EPUB resource not found: OEBPS/images/missing.png"
+            );
+        },
+    )
+    .expect("resource archive should open despite unresolved resources");
+}
+
+#[test]
+fn opening_a_missing_file_or_non_zip_archive_fails() {
+    let missing_path = temp_epub_path("resource-archive", "missing-archive");
+    let open_error = EpubResourceArchive::open(&missing_path, &[], |_, _| ())
+        .expect_err("opening a non-existent archive should fail");
+    assert!(
+        open_error.to_string().contains("Failed to open input file"),
+        "unexpected open error: {open_error}"
+    );
+
+    let invalid_path = temp_epub_path("resource-archive", "non-zip-archive");
+    fs::write(&invalid_path, b"not a ZIP archive")
+        .expect("non-ZIP test fixture should be writable");
+    let parse_error = EpubResourceArchive::open(&invalid_path, &[], |_, _| ())
+        .expect_err("opening a non-ZIP archive should fail");
+    assert!(
+        parse_error
+            .to_string()
+            .contains("Failed to read zip archive"),
+        "unexpected parse error: {parse_error}"
+    );
+}
