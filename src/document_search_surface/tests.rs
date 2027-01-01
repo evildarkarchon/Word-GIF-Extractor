@@ -42,6 +42,40 @@ fn traversed_paths(
     paths
 }
 
+/// Asserts that `failure` attributes a directory-open error to `expected_path`
+/// at `expected_depth` while carrying the raw `io::Error` without repeating the path.
+fn assert_raw_traversal_failure(
+    failure: &TraversalFailure,
+    expected_depth: usize,
+    expected_path: &Path,
+    context: &str,
+) {
+    assert_eq!(failure.depth(), expected_depth, "{context}");
+    assert_eq!(failure.path(), Some(expected_path), "{context}");
+    let message = failure.error().to_string();
+    assert!(!message.is_empty(), "{context}");
+    assert!(
+        !message.contains(&expected_path.display().to_string()),
+        "{context}: traversal failure should carry the raw io::Error without repeating the path: {message}"
+    );
+}
+
+/// Runs a traversal of an unopenable `root`, asserts that it fails once at depth
+/// zero with a raw `io::Error` and then ends, and returns the failure for any
+/// caller-specific `ErrorKind` check.
+fn assert_single_root_failure(root: &Path, depth: TraversalDepth) -> TraversalFailure {
+    let mut traversal = FilesystemSearchSurface.traverse(root, depth);
+    let failure = traversal
+        .next_entry()
+        .expect("traversing an unopenable root should yield one failure")
+        .err()
+        .expect("traversing an unopenable root should fail");
+    let context = format!("root: {}, depth: {depth:?}", root.display());
+    assert_raw_traversal_failure(&failure, 0, root, &context);
+    assert!(traversal.next_entry().is_none(), "{context}");
+    failure
+}
+
 #[test]
 fn absent_path_is_not_found_by_either_inspection() {
     let absent = temp_test_dir("document-search-surface", "absent").join("missing.docx");
@@ -275,61 +309,15 @@ fn traversing_an_absent_path_or_regular_file_fails_once_at_depth_zero() {
     fs::write(&regular_file, []).expect("regular file should be writable");
 
     for depth in [TraversalDepth::DirectOnly, TraversalDepth::Recursive] {
-        let mut absent_traversal = FilesystemSearchSurface.traverse(&absent, depth);
-        let absent_failure = absent_traversal
-            .next_entry()
-            .expect("traversing an absent root should yield one failure")
-            .err()
-            .expect("traversing an absent root should fail");
-        assert_eq!(absent_failure.depth(), 0, "depth: {depth:?}");
-        assert_eq!(
-            absent_failure.path(),
-            Some(absent.as_path()),
-            "depth: {depth:?}"
-        );
+        let absent_failure = assert_single_root_failure(&absent, depth);
         assert_eq!(
             absent_failure.error().kind(),
             io::ErrorKind::NotFound,
             "depth: {depth:?}"
         );
-        assert!(
-            !absent_failure
-                .error()
-                .to_string()
-                .contains(&absent.display().to_string()),
-            "traversal failure should carry the raw io::Error without repeating the path: {}",
-            absent_failure.error()
-        );
-        assert!(absent_traversal.next_entry().is_none(), "depth: {depth:?}");
 
-        let mut file_traversal = FilesystemSearchSurface.traverse(&regular_file, depth);
-        let file_failure = file_traversal
-            .next_entry()
-            .expect("traversing a regular file root should yield one failure")
-            .err()
-            .expect("traversing a regular file root should fail");
-        assert_eq!(file_failure.depth(), 0, "depth: {depth:?}");
-        assert_eq!(
-            file_failure.path(),
-            Some(regular_file.as_path()),
-            "depth: {depth:?}"
-        );
-        assert!(
-            !file_failure.error().to_string().is_empty(),
-            "depth: {depth:?}"
-        );
-        assert!(
-            !file_failure
-                .error()
-                .to_string()
-                .contains(&regular_file.display().to_string()),
-            "traversal failure should carry the raw io::Error without repeating the path: {}",
-            file_failure.error()
-        );
-        assert!(file_traversal.next_entry().is_none(), "depth: {depth:?}");
+        assert_single_root_failure(&regular_file, depth);
     }
-
-    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }
 
 #[test]
@@ -383,8 +371,6 @@ fn skip_current_dir_abandons_a_directory_without_opening_it_and_is_a_no_op_elsew
             root.join("z.docx"),
         ]
     );
-
-    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }
 
 #[test]
@@ -428,8 +414,6 @@ fn recursive_traversal_tracks_depth_and_unwinds_to_shallower_siblings() {
             (root.join("d-tail.docx"), 1, false),
         ]
     );
-
-    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }
 
 #[test]
@@ -460,17 +444,8 @@ fn unopenable_nested_directory_reports_its_depth_and_continues_to_siblings() {
         .expect("descending into the removed directory should yield a failure")
         .err()
         .expect("descending into the removed directory should fail");
-    assert_eq!(failure.depth(), 1);
-    assert_eq!(failure.path(), Some(vanished.as_path()));
+    assert_raw_traversal_failure(&failure, 1, &vanished, "nested open failure");
     assert_eq!(failure.error().kind(), io::ErrorKind::NotFound);
-    assert!(
-        !failure
-            .error()
-            .to_string()
-            .contains(&vanished.display().to_string()),
-        "nested failure should carry the raw io::Error without repeating the path: {}",
-        failure.error()
-    );
 
     let next = traversal
         .next_entry()
@@ -480,8 +455,6 @@ fn unopenable_nested_directory_reports_its_depth_and_continues_to_siblings() {
     assert_eq!(next.depth(), 1);
     assert!(!next.is_directory());
     assert!(traversal.next_entry().is_none());
-
-    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }
 
 #[test]
@@ -540,6 +513,4 @@ fn direct_only_traversal_reports_directories_without_opening_them() {
     assert_eq!(fourth.depth(), 1);
     assert!(!fourth.is_directory());
     assert!(traversal.next_entry().is_none());
-
-    fs::remove_dir_all(temp_dir).expect("temporary test directory should be removable");
 }

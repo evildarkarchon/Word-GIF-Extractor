@@ -344,7 +344,7 @@ impl InMemorySearchSurface {
         &self,
         resolved_root: &Path,
         display_root: &Path,
-        depth: usize,
+        child_depth: usize,
         traversal_depth: TraversalDepth,
         items: &mut Vec<PendingItem>,
     ) {
@@ -358,7 +358,7 @@ impl InMemorySearchSurface {
             items.push(PendingItem {
                 listed_directory: display_root.to_path_buf(),
                 item: Err(TraversalFailure::new(
-                    depth.saturating_sub(1),
+                    child_depth.saturating_sub(1),
                     failure.reports_path.then(|| display_root.to_path_buf()),
                     Self::failure(failure.kind, display_root),
                 )),
@@ -374,7 +374,7 @@ impl InMemorySearchSurface {
             items.push(PendingItem {
                 listed_directory: display_root.to_path_buf(),
                 item: Err(TraversalFailure::new(
-                    depth,
+                    child_depth,
                     None,
                     Self::failure(*kind, display_root),
                 )),
@@ -385,7 +385,7 @@ impl InMemorySearchSurface {
             let is_directory = matches!(node, SearchNode::Directory);
             items.push(PendingItem {
                 listed_directory: display_root.to_path_buf(),
-                item: Ok(TraversedEntry::new(path.clone(), depth, is_directory)),
+                item: Ok(TraversedEntry::new(path.clone(), child_depth, is_directory)),
             });
             if is_directory && traversal_depth == TraversalDepth::Recursive {
                 // Nested links are enumerated but never descended into, so a
@@ -395,7 +395,13 @@ impl InMemorySearchSurface {
                 let resolved_child = self
                     .resolve(&path)
                     .map_or_else(|| path.clone(), |(resolved, _)| resolved);
-                self.traverse_into(&resolved_child, &path, depth + 1, traversal_depth, items);
+                self.traverse_into(
+                    &resolved_child,
+                    &path,
+                    child_depth + 1,
+                    traversal_depth,
+                    items,
+                );
             }
         }
     }

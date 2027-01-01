@@ -261,6 +261,18 @@ fn path_name_order(a: &Path, b: &Path) -> Ordering {
     )
 }
 
+/// The directory queued to open on the next traversal step.
+///
+/// Encoding the traversal root and a yielded child directory as distinct
+/// variants keeps [`DocumentSearchTraversal::skip_current_dir`] structural:
+/// calling it before the first step cannot drop the root.
+enum PendingDirectory {
+    /// The traversal root itself, opened at depth zero on the first step.
+    Root(PathBuf),
+    /// A child directory yielded by the previous step, at its own depth.
+    Child { path: PathBuf, depth: usize },
+}
+
 /// The directory traversal [`FilesystemSearchSurface`] performs over `std::fs::read_dir`.
 ///
 /// Under [`TraversalDepth::DirectOnly`], child directories are never queued or
@@ -269,25 +281,29 @@ fn path_name_order(a: &Path, b: &Path) -> Ordering {
 /// [`DocumentSearchTraversal::skip_current_dir`] can cancel it before
 /// `std::fs::read_dir` is ever called on an abandoned directory.
 struct FilesystemTraversal {
-    depth: TraversalDepth,
+    traversal_depth: TraversalDepth,
     frames: Vec<std::vec::IntoIter<Result<TraversedEntry, TraversalFailure>>>,
-    pending_dir: Option<(PathBuf, usize)>,
+    pending_dir: Option<PendingDirectory>,
 }
 
 impl FilesystemTraversal {
     /// Starts a traversal queued to open `root` at depth zero on the first step.
-    fn new(root: &Path, depth: TraversalDepth) -> Self {
+    fn new(root: &Path, traversal_depth: TraversalDepth) -> Self {
         Self {
-            depth,
+            traversal_depth,
             frames: Vec::new(),
-            pending_dir: Some((root.to_path_buf(), 0)),
+            pending_dir: Some(PendingDirectory::Root(root.to_path_buf())),
         }
     }
 }
 
 impl DocumentSearchTraversal for FilesystemTraversal {
     fn next_entry(&mut self) -> Option<Result<TraversedEntry, TraversalFailure>> {
-        if let Some((dir, dir_depth)) = self.pending_dir.take() {
+        if let Some(pending) = self.pending_dir.take() {
+            let (dir, dir_depth) = match pending {
+                PendingDirectory::Root(path) => (path, 0),
+                PendingDirectory::Child { path, depth } => (path, depth),
+            };
             match read_sorted_directory(&dir, dir_depth + 1) {
                 Ok(entries) => {
                     if !entries.is_empty() {
@@ -302,11 +318,14 @@ impl DocumentSearchTraversal for FilesystemTraversal {
 
         while let Some(frame) = self.frames.last_mut() {
             if let Some(item) = frame.next() {
-                if self.depth == TraversalDepth::Recursive
+                if self.traversal_depth == TraversalDepth::Recursive
                     && let Ok(ref entry) = item
                     && entry.is_directory()
                 {
-                    self.pending_dir = Some((entry.path().to_path_buf(), entry.depth()));
+                    self.pending_dir = Some(PendingDirectory::Child {
+                        path: entry.path().to_path_buf(),
+                        depth: entry.depth(),
+                    });
                 }
                 return Some(item);
             }
@@ -317,9 +336,8 @@ impl DocumentSearchTraversal for FilesystemTraversal {
     }
 
     fn skip_current_dir(&mut self) {
-        // Only cancel descent into a yielded child directory (depth > 0);
-        // calling this before the first `next_entry` must not drop the root.
-        self.pending_dir.take_if(|(_, depth)| *depth > 0);
+        self.pending_dir
+            .take_if(|pending| matches!(pending, PendingDirectory::Child { .. }));
     }
 }
 
