@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use crate::document_extraction::{ApplicableOutcomeFacts, DocumentExtractionFacts};
+use crate::document_extraction::ApplicableOutcomeFacts;
 use crate::emitted_image_tally::{EmittedImageTally, TallyRole};
 use crate::extraction_run_observation::{ConversionFacts, ExtractionRunOutcomeAccumulator};
 use crate::image_format::ImageFormat;
@@ -85,7 +85,7 @@ fn produced_outcome(
         None,
     );
     for tally in tallies {
-        accumulator.fold(&DocumentExtractionFacts::fabricated(tally, Vec::new()));
+        accumulator.fold(tally);
     }
     let outcome = accumulator.finish(covers);
     assert!(
@@ -473,7 +473,7 @@ fn outcome_with_failures(documents_with_output: usize, failed: usize) -> Extract
     for _ in 0..documents_with_output {
         let mut tally = EmittedImageTally::default();
         tally.record_normal_image(TallyRole::Preserved);
-        accumulator.fold(&DocumentExtractionFacts::fabricated(tally, Vec::new()));
+        accumulator.fold(tally);
     }
     for _ in 0..failed {
         accumulator.record_failed_document();
@@ -519,7 +519,7 @@ fn conversion_and_gif_summary_appends_failed_documents() {
     let mut tally = EmittedImageTally::default();
     tally.record_normal_image(TallyRole::Converted);
     tally.record_normal_image(TallyRole::RoutedGif);
-    accumulator.fold(&DocumentExtractionFacts::fabricated(tally, Vec::new()));
+    accumulator.fold(tally);
     accumulator.record_failed_document();
 
     assert_eq!(

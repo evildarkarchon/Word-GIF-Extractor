@@ -15,14 +15,14 @@
 //! the Extraction run and Extraction run presentation all depend on this module,
 //! and it depends on none of them.
 //!
-//! The outward dependencies are Document extraction and the leaf modules
-//! `document_extraction_warning` and `emitted_image_tally`. A
-//! [`DocumentExtractionWarning`] is a structured fact transported here without
+//! The outward dependencies are Document extraction ([`ApplicableOutcomeFacts`])
+//! and the leaf modules `document_extraction_warning` and `emitted_image_tally`.
+//! A [`DocumentExtractionWarning`] is a structured fact transported here without
 //! terminal wording, which belongs to Extraction run presentation, and
-//! [`ExtractionRunOutcomeAccumulator`] folds the facts Document extraction
-//! retains. Document extraction never observes a run, and neither leaf module
-//! imports anything from the Image write pipeline, so no edge can close a cycle
-//! (ADR-0017, as amended by ADR-0035).
+//! [`ExtractionRunOutcomeAccumulator`] folds each document's
+//! [`EmittedImageTally`] directly. Document extraction never observes a run, and
+//! neither leaf module imports anything from the Image write pipeline, so no
+//! edge can close a cycle (ADR-0017, as amended by ADR-0035 and ADR-0036).
 //!
 //! # What is deliberately absent
 //!
@@ -35,7 +35,7 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use crate::document_extraction::{ApplicableOutcomeFacts, DocumentExtractionFacts};
+use crate::document_extraction::ApplicableOutcomeFacts;
 use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::EmittedImageTally;
 
@@ -230,7 +230,7 @@ impl ExtractionRunOutcome {
 /// Builds one [`ExtractionRunOutcome`] from the documents an Extraction run processed.
 ///
 /// The value is seeded from [`ApplicableOutcomeFacts`], folded once per
-/// document with that document's [`DocumentExtractionFacts`], and finished into
+/// document with that document's [`EmittedImageTally`], and finished into
 /// an outcome. Finish takes the run's cover intent and cannot fail.
 ///
 /// This is the one definition of a valid produced outcome. An Extraction run
@@ -289,15 +289,15 @@ impl ExtractionRunOutcomeAccumulator {
         }
     }
 
-    /// Folds in the facts retained by one completed or failed Document extraction.
+    /// Folds in the [`EmittedImageTally`] produced by one completed or failed Document extraction.
     ///
-    /// The cross-document fold lives here rather than in Document extraction, so
-    /// that module stays stateless across documents.
-    pub(crate) fn fold(&mut self, facts: &DocumentExtractionFacts) {
+    /// Taking only the tally keeps Document extraction warnings out of the fold
+    /// (ADR-0036), and keeping the cross-document fold here rather than in
+    /// Document extraction leaves that module stateless across documents.
+    pub(crate) fn fold(&mut self, tally: EmittedImageTally) {
         // One addition carries every total, so no counter is re-spelled here, and
         // what a document's output was for arrives as its normal-image and cover
         // totals rather than as a classification to merge.
-        let tally = facts.get_tally();
         self.tally += tally;
 
         if tally.emitted() > 0 {
@@ -307,7 +307,7 @@ impl ExtractionRunOutcomeAccumulator {
 
     /// Counts one document whose extraction failed.
     ///
-    /// Separate from [`Self::fold`] because a failed document's facts fold
+    /// Separate from [`Self::fold`] because a failed document's tally folds
     /// exactly like a completed one's -- partial output is still output -- while
     /// the failure itself is a second fact. The run records it where it reports
     /// the document's error, so the outcome counts a failure exactly when the

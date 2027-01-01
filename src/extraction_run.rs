@@ -1,9 +1,10 @@
 //! Extraction run workflow for document selection, sequencing, and observation.
 //!
 //! The run sequences documents and reports them, and keeps no counters of its
-//! own. Each document's facts are folded into an
+//! own. Each document's Emitted image tally is folded into an
 //! [`ExtractionRunOutcomeAccumulator`], which builds the terminal outcome by
-//! construction, so nothing checks the outcome after the fold (ADR-0017).
+//! construction, so nothing checks the outcome after the fold (ADR-0017, as
+//! amended by ADR-0036).
 
 use std::path::PathBuf;
 
@@ -218,7 +219,7 @@ fn run_with(
                 warning: warning.clone(),
             });
         }
-        outcome_accumulator.fold(&facts);
+        outcome_accumulator.fold(facts.get_tally());
         if let Some(error) = error {
             outcome_accumulator.record_failed_document();
             observer.on_observation(ExtractionRunObservation::DocumentError {

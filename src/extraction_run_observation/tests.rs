@@ -58,8 +58,8 @@ fn failed(tally: EmittedImageTally) -> FoldedDocument {
 
 /// Seeds an accumulator, folds each document in order, and finishes with the cover intent.
 ///
-/// A failed document's facts fold exactly like a completed one's, and its failure
-/// is recorded beside them, which is the order the run itself uses.
+/// A failed document's tally folds exactly like a completed one's, and its failure
+/// is recorded beside it, which is the order the run itself uses.
 fn accumulate(
     applicable: ApplicableOutcomeFacts,
     documents: Vec<FoldedDocument>,
@@ -77,10 +77,7 @@ fn accumulate_after_rejections(
 ) -> ExtractionRunOutcome {
     let mut accumulator = ExtractionRunOutcomeAccumulator::new(applicable, rejected_inputs);
     for document in documents {
-        accumulator.fold(&DocumentExtractionFacts::fabricated(
-            document.tally,
-            Vec::new(),
-        ));
+        accumulator.fold(document.tally);
         if document.failed {
             accumulator.record_failed_document();
         }
