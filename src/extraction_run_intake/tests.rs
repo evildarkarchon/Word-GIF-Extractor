@@ -22,35 +22,123 @@ fn prepare_from<const N: usize>(args: [&str; N]) -> PreparedExtractionRun {
 
 /// Prepares a run that names its inputs, with a resolver that panics if asked.
 ///
-/// Every request-shape test below names `book.epub`, so the fallback directory is
-/// never needed; [`no_fallback_directory`] makes a regression there loud.
-fn prepare_named<const N: usize>(args: [&str; N]) -> PreparedExtractionRun {
+/// Named-input tests never need the fallback directory; [`no_fallback_directory`]
+/// makes a regression there loud.
+fn prepare_named<'a>(args: impl IntoIterator<Item = &'a str>) -> PreparedExtractionRun {
     let args = Args::try_parse_from(args).expect("test args should parse");
     prepare(args, no_fallback_directory).expect("extraction run intake should succeed")
 }
 
-/// Builds the request intake should produce for a run naming only `book.epub`.
-///
-/// The request is compared whole, so a test also proves that the flags it passes
-/// changed nothing besides the policy it names. Recursion and the output
-/// directory are left at their no-flags values; the inputs test spells its own.
-fn expected_for_book(
-    epub_filter: EpubFilter,
-    epub_cover_policy: Option<EpubCoverPolicy>,
-    image_write_policy: ImageWritePolicy,
-) -> ExtractionRunRequest {
-    ExtractionRunRequest::new(
-        vec![PathBuf::from("book.epub")],
-        false,
-        None,
-        epub_filter,
-        false,
-        epub_cover_policy,
-        image_write_policy,
-    )
+/// Builds a valid Conversion policy for test expectations.
+fn conversion_policy(
+    target: ConversionTarget,
+    quality: Option<u8>,
+    lossless: bool,
+) -> ConversionPolicy {
+    ConversionPolicy::try_from(ConversionRequest {
+        target,
+        quality,
+        lossless,
+    })
+    .expect("test conversion request should be valid")
 }
 
-/// The Image write policy of a run passing no format, conversion or GIF flags.
+/// Asserts that `args` fail at parse time with the exact `clap` error kind and
+/// usage exit status 2, returning the error for callers that also inspect its
+/// rendered wording.
+#[track_caller]
+fn assert_parse_rejection(args: &[&str], expected_kind: clap::error::ErrorKind) -> clap::Error {
+    let error = Args::try_parse_from(args).expect_err("invalid arguments should not parse");
+    assert_eq!(error.kind(), expected_kind, "{args:?}");
+    assert_eq!(error.exit_code(), 2, "{args:?}");
+    error
+}
+
+/// Expected [`ExtractionRunRequest`] starting from the no-flags defaults for one or
+/// more inputs.
+///
+/// The request is compared whole, so a test proves both that the flags it passes
+/// reach their intended fields and that every other field stays at its default.
+struct ExpectedRequest {
+    inputs: Vec<PathBuf>,
+    recursive: bool,
+    output: Option<PathBuf>,
+    epub_filter: EpubFilter,
+    keep_duplicate_epubs: bool,
+    epub_cover_policy: Option<EpubCoverPolicy>,
+    image_write_policy: ImageWritePolicy,
+}
+
+impl ExpectedRequest {
+    /// Starts from the no-flags request for `inputs`.
+    fn for_inputs<const N: usize>(inputs: [&str; N]) -> Self {
+        Self {
+            inputs: inputs.into_iter().map(PathBuf::from).collect(),
+            recursive: false,
+            output: None,
+            epub_filter: EpubFilter::default(),
+            keep_duplicate_epubs: false,
+            epub_cover_policy: None,
+            image_write_policy: accepting_formats(ImageFormat::all_set()),
+        }
+    }
+
+    /// Starts from the no-flags request for a single `book.epub` input.
+    fn for_book() -> Self {
+        Self::for_inputs(["book.epub"])
+    }
+
+    /// Expects recursive directory traversal.
+    fn recursive(mut self) -> Self {
+        self.recursive = true;
+        self
+    }
+
+    /// Expects the given output directory.
+    fn output(mut self, path: &str) -> Self {
+        self.output = Some(PathBuf::from(path));
+        self
+    }
+
+    /// Expects the given EPUB filter.
+    fn epub_filter(mut self, epub_filter: EpubFilter) -> Self {
+        self.epub_filter = epub_filter;
+        self
+    }
+
+    /// Expects duplicate EPUBs to be kept.
+    fn keep_duplicate_epubs(mut self) -> Self {
+        self.keep_duplicate_epubs = true;
+        self
+    }
+
+    /// Expects the given EPUB cover policy.
+    fn epub_cover_policy(mut self, epub_cover_policy: EpubCoverPolicy) -> Self {
+        self.epub_cover_policy = Some(epub_cover_policy);
+        self
+    }
+
+    /// Expects the given Image write policy.
+    fn image_write_policy(mut self, image_write_policy: ImageWritePolicy) -> Self {
+        self.image_write_policy = image_write_policy;
+        self
+    }
+
+    /// Finalizes the expected [`ExtractionRunRequest`].
+    fn build(self) -> ExtractionRunRequest {
+        ExtractionRunRequest::new(
+            self.inputs,
+            self.recursive,
+            self.output,
+            self.epub_filter,
+            self.keep_duplicate_epubs,
+            self.epub_cover_policy,
+            self.image_write_policy,
+        )
+    }
+}
+
+/// The Image write policy of a run passing no conversion or GIF flags.
 fn accepting_formats(allowed_formats: HashSet<ImageFormat>) -> ImageWritePolicy {
     ImageWritePolicy::new(allowed_formats, None, None)
 }
@@ -69,15 +157,20 @@ fn combines_positional_and_named_inputs() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        ExtractionRunRequest::new(
-            vec![PathBuf::from("first.docx"), PathBuf::from("second.docx")],
-            false,
-            Some(PathBuf::from("output")),
-            EpubFilter::default(),
-            false,
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_inputs(["first.docx", "second.docx"])
+            .output("output")
+            .build()
+    );
+}
+
+#[test]
+fn named_input_accepts_multiple_paths() {
+    let prepared = prepare_named(["test", "--input", "first.docx", "second.docx"]);
+
+    assert!(prepared.defaulted_input.is_none());
+    assert_eq!(
+        prepared.request,
+        ExpectedRequest::for_inputs(["first.docx", "second.docx"]).build()
     );
 }
 
@@ -88,6 +181,32 @@ fn defaults_to_current_directory_when_inputs_are_empty() {
     assert_eq!(
         prepared.defaulted_input,
         Some(PathBuf::from(FALLBACK_DIRECTORY))
+    );
+    assert_eq!(
+        prepared.request,
+        ExpectedRequest::for_inputs([FALLBACK_DIRECTORY]).build()
+    );
+}
+
+#[test]
+fn recursive_reaches_the_extraction_run_request() {
+    let prepared = prepare_named(["test", "book.epub", "--recursive"]);
+
+    assert!(prepared.defaulted_input.is_none());
+    assert_eq!(
+        prepared.request,
+        ExpectedRequest::for_book().recursive().build()
+    );
+}
+
+#[test]
+fn keep_duplicates_reaches_the_extraction_run_request() {
+    let prepared = prepare_named(["test", "book.epub", "--keep-duplicates"]);
+
+    assert!(prepared.defaulted_input.is_none());
+    assert_eq!(
+        prepared.request,
+        ExpectedRequest::for_book().keep_duplicate_epubs().build()
     );
 }
 
@@ -145,12 +264,69 @@ fn parses_requested_formats_including_aliases() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            accepting_formats(HashSet::from([ImageFormat::Png, ImageFormat::Jpg])),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(accepting_formats(HashSet::from([
+                ImageFormat::Png,
+                ImageFormat::Jpg,
+            ])))
+            .build()
     );
+}
+
+/// Verifies `--formats` placed before the input takes only its own value.
+///
+/// An open-ended value count once made `-f png,jpg file.docx` read the document
+/// path as a third format token, leaving no input and retargeting the run at the
+/// current directory.
+#[test]
+fn formats_before_the_input_leaves_the_input_positional() {
+    for flag in ["-f", "--formats"] {
+        let prepared = prepare_named(["test", flag, "png,jpg", "file.docx"]);
+
+        assert!(
+            prepared.defaulted_input.is_none(),
+            "{flag} should leave the document path positional instead of falling back"
+        );
+        assert_eq!(
+            prepared.request,
+            ExpectedRequest::for_inputs(["file.docx"])
+                .image_write_policy(accepting_formats(HashSet::from([
+                    ImageFormat::Png,
+                    ImageFormat::Jpg,
+                ])))
+                .build(),
+            "{flag} should take exactly one comma-separated value"
+        );
+    }
+}
+
+/// Verifies repeating `--formats` accumulates rather than replaces.
+#[test]
+fn repeated_formats_flags_accumulate() {
+    let prepared = prepare_named(["test", "-f", "png", "--formats", "jpg,gif", "book.epub"]);
+
+    assert!(prepared.defaulted_input.is_none());
+    assert_eq!(
+        prepared.request,
+        ExpectedRequest::for_book()
+            .image_write_policy(accepting_formats(HashSet::from([
+                ImageFormat::Png,
+                ImageFormat::Jpg,
+                ImageFormat::Gif,
+            ])))
+            .build()
+    );
+}
+
+/// Verifies `--formats` with no value is a parse error rather than an empty filter.
+///
+/// An empty argument counts as no value too: a filter accepting nothing would write
+/// nothing, and one accepting everything would ignore the flag.
+#[test]
+fn formats_requires_a_value() {
+    for args in [&["test", "--formats"][..], &["test", "--formats", ""][..]] {
+        assert_parse_rejection(args, clap::error::ErrorKind::InvalidValue);
+    }
 }
 
 /// Verifies an unrecognized token is a usage error that names it and lists the formats.
@@ -159,21 +335,19 @@ fn parses_requested_formats_including_aliases() {
 /// run widened to every format, the opposite of a filter. See ADR-0027.
 #[test]
 fn rejects_an_unrecognized_format_at_parse_time() {
-    let error = Args::try_parse_from(["test", "book.epub", "--formats", "pgn"])
-        .expect_err("an unrecognized format should not parse");
+    let error = assert_parse_rejection(
+        &["test", "book.epub", "--formats", "pgn"],
+        clap::error::ErrorKind::InvalidValue,
+    );
 
-    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-    assert_eq!(error.exit_code(), 2);
     let rendered = error.to_string();
     assert!(
         rendered.contains("invalid value 'pgn' for '--formats <FORMATS>'"),
-        "the error should name the token and the flag:
-{rendered}"
+        "the error should name the token and the flag:\n{rendered}"
     );
     assert!(
         rendered.contains("[possible values: jpg, png, gif, bmp, tiff, svg, wmf, emf, webp, ico]"),
-        "the error should list every canonical format name:
-{rendered}"
+        "the error should list every canonical format name:\n{rendered}"
     );
 }
 
@@ -184,12 +358,9 @@ fn rejects_an_unrecognized_format_at_parse_time() {
 #[test]
 fn rejects_an_unrecognized_format_among_recognized_ones() {
     for value in ["png,pgn,jpg", "png,"] {
-        let error = Args::try_parse_from(["test", "book.epub", "--formats", value])
-            .expect_err("every format token should have to parse");
-        assert_eq!(
-            error.kind(),
+        assert_parse_rejection(
+            &["test", "book.epub", "--formats", value],
             clap::error::ErrorKind::InvalidValue,
-            "--formats {value} should be an invalid value"
         );
     }
 }
@@ -201,11 +372,9 @@ fn gif_only_builds_a_gif_only_policy() {
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            accepting_formats(HashSet::from([ImageFormat::Gif])),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(accepting_formats(HashSet::from([ImageFormat::Gif])))
+            .build()
     );
 }
 
@@ -222,39 +391,134 @@ fn gif_only_conflicts_with_formats() {
         ["test", "book.epub", "-f", "png,jpg", "-g"],
         ["test", "book.epub", "-g", "-f", "gif"],
     ] {
-        let error = Args::try_parse_from(args).expect_err("the two flags should conflict");
-        assert_eq!(
-            error.kind(),
-            clap::error::ErrorKind::ArgumentConflict,
-            "{args:?}"
-        );
-        assert_eq!(error.exit_code(), 2, "{args:?}");
+        assert_parse_rejection(&args, clap::error::ErrorKind::ArgumentConflict);
     }
 }
 
-/// Verifies `--convert` alone builds the target's Conversion policy with no overrides.
+/// Verifies `--convert` alone builds each target's Conversion policy with no overrides.
 ///
-/// What that policy's defaults are is Conversion policy's own subject; this pins
+/// What each policy's defaults are is Conversion policy's own subject; this pins
 /// only that intake passes no quality or lossless setting the user did not ask for.
 #[test]
 fn builds_default_conversion_policy() {
-    let prepared = prepare_named(["test", "book.epub", "--convert", "jpg"]);
-    let conversion = ConversionPolicy::try_from(ConversionRequest {
-        target: ConversionTarget::Jpg,
-        quality: None,
-        lossless: false,
-    })
-    .expect("a bare JPEG conversion request should be valid");
+    for (spelling, target) in [
+        ("jpg", ConversionTarget::Jpg),
+        ("png", ConversionTarget::Png),
+        ("webp", ConversionTarget::Webp),
+    ] {
+        let prepared = prepare_named(["test", "book.epub", "--convert", spelling]);
+        let conversion = conversion_policy(target, None, false);
+
+        assert!(prepared.defaulted_input.is_none(), "--convert {spelling}");
+        assert_eq!(
+            prepared.request,
+            ExpectedRequest::for_book()
+                .image_write_policy(ImageWritePolicy::new(
+                    ImageFormat::all_set(),
+                    Some(conversion),
+                    None,
+                ))
+                .build(),
+            "--convert {spelling}"
+        );
+    }
+}
+
+/// Verifies explicit `--quality` overrides, including the 1 and 100 bounds, reach
+/// Conversion policy for lossy targets.
+#[test]
+fn quality_override_reaches_conversion_policy() {
+    for (spelling, target, quality_arg, quality) in [
+        ("jpg", ConversionTarget::Jpg, "1", 1),
+        ("jpg", ConversionTarget::Jpg, "90", 90),
+        ("jpg", ConversionTarget::Jpg, "100", 100),
+        ("webp", ConversionTarget::Webp, "90", 90),
+    ] {
+        let prepared = prepare_named([
+            "test",
+            "book.epub",
+            "--convert",
+            spelling,
+            "--quality",
+            quality_arg,
+        ]);
+        let conversion = conversion_policy(target, Some(quality), false);
+
+        assert!(
+            prepared.defaulted_input.is_none(),
+            "--convert {spelling} --quality {quality_arg}"
+        );
+        assert_eq!(
+            prepared.request,
+            ExpectedRequest::for_book()
+                .image_write_policy(ImageWritePolicy::new(
+                    ImageFormat::all_set(),
+                    Some(conversion),
+                    None,
+                ))
+                .build(),
+            "--convert {spelling} --quality {quality_arg}"
+        );
+    }
+}
+
+/// Verifies `--lossless` with `--convert webp` builds the lossless WebP Conversion policy.
+#[test]
+fn lossless_webp_reaches_conversion_policy() {
+    let prepared = prepare_named(["test", "book.epub", "--convert", "webp", "--lossless"]);
+    let conversion = conversion_policy(ConversionTarget::Webp, None, true);
 
     assert!(prepared.defaulted_input.is_none());
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(ImageFormat::all_set(), Some(conversion), None),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(ImageWritePolicy::new(
+                ImageFormat::all_set(),
+                Some(conversion),
+                None,
+            ))
+            .build()
     );
+}
+
+/// Verifies `--quality` values outside `1..=100` are rejected at parse time.
+#[test]
+fn rejects_out_of_range_quality_at_parse_time() {
+    for quality in ["0", "101"] {
+        assert_parse_rejection(
+            &["test", "--convert", "jpg", "--quality", quality],
+            clap::error::ErrorKind::ValueValidation,
+        );
+    }
+}
+
+/// Verifies flags that depend on another flag are rejected at parse time when passed alone.
+#[test]
+fn rejects_flags_missing_their_required_companion_at_parse_time() {
+    let cases: &[&[&str]] = &[
+        &["test", "--quality", "90"],
+        &["test", "--lossless"],
+        &["test", "--cover-fallback"],
+    ];
+
+    for args in cases {
+        assert_parse_rejection(args, clap::error::ErrorKind::MissingRequiredArgument);
+    }
+}
+
+/// Verifies mutually exclusive conversion and GIF flags are rejected at parse time.
+#[test]
+fn rejects_conflicting_conversion_and_gif_flags_at_parse_time() {
+    let cases: &[&[&str]] = &[
+        &["test", "--convert", "jpg", "--gif-only"],
+        &["test", "--gif-only", "--convert", "jpg"],
+        &["test", "--convert", "webp", "--lossless", "--quality", "90"],
+        &["test", "--convert", "webp", "--quality", "90", "--lossless"],
+    ];
+
+    for args in cases {
+        assert_parse_rejection(args, clap::error::ErrorKind::ArgumentConflict);
+    }
 }
 
 #[test]
@@ -263,11 +527,9 @@ fn cover_only_builds_the_cover_only_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            Some(EpubCoverPolicy::CoverOnly),
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_book()
+            .epub_cover_policy(EpubCoverPolicy::CoverOnly)
+            .build()
     );
 }
 
@@ -277,11 +539,9 @@ fn cover_fallback_builds_the_cover_then_normal_images_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            Some(EpubCoverPolicy::CoverThenNormalImages),
-            accepting_formats(ImageFormat::all_set()),
-        )
+        ExpectedRequest::for_book()
+            .epub_cover_policy(EpubCoverPolicy::CoverThenNormalImages)
+            .build()
     );
 }
 
@@ -298,14 +558,12 @@ fn title_and_author_reach_the_epub_filter() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter {
+        ExpectedRequest::for_book()
+            .epub_filter(EpubFilter {
                 title: Some("Magic".to_string()),
                 author: Some("Tester".to_string()),
-            },
-            None,
-            accepting_formats(ImageFormat::all_set()),
-        )
+            })
+            .build()
     );
 }
 
@@ -315,12 +573,114 @@ fn gif_output_reaches_the_image_write_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(ImageFormat::all_set(), None, Some(PathBuf::from("gifs"))),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(ImageWritePolicy::new(
+                ImageFormat::all_set(),
+                None,
+                Some(PathBuf::from("gifs")),
+            ))
+            .build()
     );
+}
+
+#[test]
+fn gif_only_and_gif_output_compose_in_image_write_policy() {
+    let prepared = prepare_named(["test", "book.epub", "--gif-only", "--gif-output", "gifs"]);
+
+    assert!(prepared.defaulted_input.is_none());
+    assert_eq!(
+        prepared.request,
+        ExpectedRequest::for_book()
+            .image_write_policy(ImageWritePolicy::new(
+                HashSet::from([ImageFormat::Gif]),
+                None,
+                Some(PathBuf::from("gifs")),
+            ))
+            .build()
+    );
+}
+
+/// Verifies every short flag produces the same Extraction run request as its long form.
+///
+/// Covers all ten short flags (`-i`, `-o`, `-r`, `-f`, `-c`, `-C`, `-q`, `-L`, `-g`, `-G`)
+/// across three non-conflicting combinations so short-flag bindings stay pinned through
+/// `prepare` without duplicating every long-flag request test.
+#[test]
+fn short_flags_match_their_long_forms() {
+    let pairs: &[(&[&str], &[&str])] = &[
+        (
+            &[
+                "test",
+                "-i",
+                "first.docx",
+                "second.docx",
+                "-o",
+                "out",
+                "-r",
+                "-f",
+                "png,jpg",
+                "-c",
+                "-C",
+                "jpg",
+                "-q",
+                "90",
+                "-G",
+                "gifs",
+            ],
+            &[
+                "test",
+                "--input",
+                "first.docx",
+                "second.docx",
+                "--output",
+                "out",
+                "--recursive",
+                "--formats",
+                "png,jpg",
+                "--cover-only",
+                "--convert",
+                "jpg",
+                "--quality",
+                "90",
+                "--gif-output",
+                "gifs",
+            ],
+        ),
+        (
+            &["test", "-i", "book.epub", "-C", "webp", "-L"],
+            &[
+                "test",
+                "--input",
+                "book.epub",
+                "--convert",
+                "webp",
+                "--lossless",
+            ],
+        ),
+        (
+            &["test", "-i", "book.epub", "-g", "-G", "gifs"],
+            &[
+                "test",
+                "--input",
+                "book.epub",
+                "--gif-only",
+                "--gif-output",
+                "gifs",
+            ],
+        ),
+    ];
+
+    for (short, long) in pairs {
+        let short_prepared = prepare_named(short.iter().copied());
+        let long_prepared = prepare_named(long.iter().copied());
+
+        assert!(short_prepared.defaulted_input.is_none(), "{short:?}");
+        assert!(long_prepared.defaulted_input.is_none(), "{long:?}");
+        assert_eq!(
+            short_prepared.request, long_prepared.request,
+            "short flags {short:?} should match long flags {long:?}"
+        );
+    }
 }
 
 #[test]
@@ -329,12 +689,12 @@ fn max_image_size_reaches_the_image_write_policy() {
 
     assert_eq!(
         prepared.request,
-        expected_for_book(
-            EpubFilter::default(),
-            None,
-            ImageWritePolicy::new(ImageFormat::all_set(), None, None)
-                .with_image_size_limit("67108864".parse().expect("test limit should parse")),
-        )
+        ExpectedRequest::for_book()
+            .image_write_policy(
+                ImageWritePolicy::new(ImageFormat::all_set(), None, None)
+                    .with_image_size_limit("67108864".parse().expect("test limit should parse")),
+            )
+            .build()
     );
 }
 
@@ -361,14 +721,10 @@ fn max_image_size_defaults_to_256_mebibytes() {
 #[test]
 fn rejects_an_unusable_max_image_size_at_parse_time() {
     for value in ["0", "256MB", "1.5G", "big", "99999999999G"] {
-        let error = Args::try_parse_from(["test", "book.epub", "--max-image-size", value])
-            .expect_err("an unusable size limit should not parse");
-        assert_eq!(
-            error.kind(),
+        let error = assert_parse_rejection(
+            &["test", "book.epub", "--max-image-size", value],
             clap::error::ErrorKind::ValueValidation,
-            "--max-image-size {value} should be a validation error"
         );
-        assert_eq!(error.exit_code(), 2);
         let rendered = error.to_string();
         assert!(
             rendered.contains(&format!(
@@ -498,186 +854,4 @@ fn args_help_prose_names_only_flags_args_defines() {
         verified_flags > 0,
         "authored Args help prose should name at least one CLI flag to verify"
     );
-}
-
-// Argument-parsing tests. These followed [`Args`] here from the crate root, which is
-// where they waited while the binary still owned the type: they read its fields, so
-// they have to live wherever the fields are visible.
-
-#[test]
-fn test_convert_flag_parses_all_formats() {
-    let args = Args::try_parse_from(["test", "--convert", "jpg"]).unwrap();
-    assert_eq!(args.convert, Some(ConversionTargetArg::Jpg));
-    let args = Args::try_parse_from(["test", "--convert", "png"]).unwrap();
-    assert_eq!(args.convert, Some(ConversionTargetArg::Png));
-    let args = Args::try_parse_from(["test", "--convert", "webp"]).unwrap();
-    assert_eq!(args.convert, Some(ConversionTargetArg::Webp));
-}
-
-#[test]
-fn test_convert_short_flag() {
-    let args = Args::try_parse_from(["test", "-C", "jpg"]).unwrap();
-    assert_eq!(args.convert, Some(ConversionTargetArg::Jpg));
-}
-
-#[test]
-fn test_quality_with_convert_jpg() {
-    let args = Args::try_parse_from(["test", "--convert", "jpg", "--quality", "90"]).unwrap();
-    assert_eq!(args.quality, Some(90));
-}
-
-#[test]
-fn test_quality_with_convert_webp() {
-    let args = Args::try_parse_from(["test", "--convert", "webp", "--quality", "90"]).unwrap();
-    assert_eq!(args.quality, Some(90));
-}
-
-#[test]
-fn test_quality_range_validation() {
-    assert!(Args::try_parse_from(["test", "--convert", "jpg", "--quality", "0"]).is_err());
-    assert!(Args::try_parse_from(["test", "--convert", "jpg", "--quality", "101"]).is_err());
-    let args = Args::try_parse_from(["test", "--convert", "jpg", "--quality", "1"]).unwrap();
-    assert_eq!(args.quality, Some(1));
-    let args = Args::try_parse_from(["test", "--convert", "jpg", "--quality", "100"]).unwrap();
-    assert_eq!(args.quality, Some(100));
-}
-
-#[test]
-fn test_quality_requires_convert() {
-    assert!(Args::try_parse_from(["test", "--quality", "90"]).is_err());
-}
-
-#[test]
-fn test_convert_and_gif_only_conflict() {
-    assert!(Args::try_parse_from(["test", "--convert", "jpg", "--gif-only"]).is_err());
-}
-
-#[test]
-fn test_gif_only_short_flag() {
-    let args = Args::try_parse_from(["test", "-g"]).unwrap();
-    assert!(args.gif_only);
-}
-
-#[test]
-fn test_gif_output_independent() {
-    let args = Args::try_parse_from(["test", "--gif-output", "/tmp/gifs"]).unwrap();
-    assert_eq!(args.gif_output, Some(PathBuf::from("/tmp/gifs")));
-}
-
-#[test]
-fn test_gif_output_short_flag() {
-    let args = Args::try_parse_from(["test", "-G", "/tmp/gifs"]).unwrap();
-    assert_eq!(args.gif_output, Some(PathBuf::from("/tmp/gifs")));
-}
-
-#[test]
-fn test_lossless_with_convert_webp() {
-    let args = Args::try_parse_from(["test", "--convert", "webp", "--lossless"]).unwrap();
-    assert!(args.lossless);
-}
-
-#[test]
-fn test_lossless_requires_convert() {
-    assert!(Args::try_parse_from(["test", "--lossless"]).is_err());
-}
-
-#[test]
-fn test_lossless_conflicts_with_quality() {
-    assert!(
-        Args::try_parse_from(["test", "--convert", "webp", "--lossless", "--quality", "90"])
-            .is_err()
-    );
-}
-
-#[test]
-fn test_lossless_short_flag() {
-    let args = Args::try_parse_from(["test", "-L", "--convert", "webp"]).unwrap();
-    assert!(args.lossless);
-}
-
-#[test]
-fn test_existing_flags_unchanged() {
-    let args = Args::try_parse_from([
-        "test",
-        "-o",
-        "/tmp",
-        "-r",
-        "-f",
-        "png,jpg",
-        "-c",
-        "--cover-fallback",
-    ])
-    .unwrap();
-    assert_eq!(args.output, Some(PathBuf::from("/tmp")));
-    assert!(args.recursive);
-    assert!(args.cover_only);
-    assert!(args.cover_fallback);
-}
-
-/// Verifies `--formats` placed before the input takes only its own value.
-///
-/// An open-ended value count once made `-f png,jpg file.docx` read the document
-/// path as a third format token, leaving no input and retargeting the run at the
-/// current directory.
-#[test]
-fn formats_before_the_input_leaves_the_input_positional() {
-    for flag in ["-f", "--formats"] {
-        let args = Args::try_parse_from(["test", flag, "png,jpg", "file.docx"]).unwrap();
-        assert_eq!(
-            args.formats,
-            Some(vec![ImageFormat::Png, ImageFormat::Jpg]),
-            "{flag} should take exactly one comma-separated value"
-        );
-        assert_eq!(args.inputs, vec![PathBuf::from("file.docx")]);
-    }
-}
-
-/// Verifies repeating `--formats` accumulates rather than replaces.
-#[test]
-fn repeated_formats_flags_accumulate() {
-    let args =
-        Args::try_parse_from(["test", "-f", "png", "--formats", "jpg,gif", "book.epub"]).unwrap();
-    assert_eq!(
-        args.formats,
-        Some(vec![ImageFormat::Png, ImageFormat::Jpg, ImageFormat::Gif])
-    );
-    assert_eq!(args.inputs, vec![PathBuf::from("book.epub")]);
-}
-
-/// Verifies `--formats` with no value is a parse error rather than an empty filter.
-///
-/// An empty argument counts as no value too: a filter accepting nothing would write
-/// nothing, and one accepting everything would ignore the flag.
-#[test]
-fn formats_requires_a_value() {
-    assert!(Args::try_parse_from(["test", "--formats"]).is_err());
-    assert!(Args::try_parse_from(["test", "--formats", ""]).is_err());
-}
-
-#[test]
-fn test_gif_only_and_gif_output_both_set() {
-    let args = Args::try_parse_from(["test", "--gif-only", "--gif-output", "/tmp/gifs"]).unwrap();
-    assert!(args.gif_only);
-    assert_eq!(args.gif_output, Some(PathBuf::from("/tmp/gifs")));
-}
-
-#[test]
-fn test_gif_output_without_gif_only() {
-    let args = Args::try_parse_from(["test", "--gif-output", "/tmp/gifs"]).unwrap();
-    assert!(!args.gif_only);
-    assert_eq!(args.gif_output, Some(PathBuf::from("/tmp/gifs")));
-}
-
-#[test]
-fn test_gif_only_without_gif_output() {
-    let args = Args::try_parse_from(["test", "--gif-only"]).unwrap();
-    assert!(args.gif_only);
-    assert!(args.gif_output.is_none());
-}
-
-#[test]
-fn test_convert_and_lossless_args_threaded() {
-    let args = Args::try_parse_from(["test", "--convert", "webp", "--lossless"]).unwrap();
-    assert_eq!(args.convert, Some(ConversionTargetArg::Webp));
-    assert!(args.lossless);
 }
