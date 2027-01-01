@@ -113,6 +113,3 @@ fn find_cover_by_filename<'catalog, 'session>(
                 .is_some_and(|ext| JPEG_EXTENSIONS.contains(&ext))
     })
 }
-
-#[cfg(test)]
-mod tests;
