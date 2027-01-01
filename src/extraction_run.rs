@@ -1,25 +1,24 @@
 //! Extraction run workflow for document selection, sequencing, and observation.
 //!
 //! The run sequences documents and reports them, and keeps no counters of its
-//! own. Each document's facts are folded into an
+//! own. Each document's Emitted image tally is folded into an
 //! [`ExtractionRunOutcomeAccumulator`], which builds the terminal outcome by
-//! construction, so nothing checks the outcome after the fold (ADR-0017).
+//! construction, so nothing checks the outcome after the fold (ADR-0017, as
+//! amended by ADR-0036).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::document_extraction::{
-    ApplicableOutcomeFacts, DocumentExtraction, DocumentExtractionOutcome, EpubCoverPolicy,
-};
+use crate::document_extraction::{DocumentExtraction, DocumentExtractionOutcome, EpubCoverPolicy};
 use crate::document_search_surface::{DocumentSearchSurface, FilesystemSearchSurface};
 use crate::document_selection::{
     self, DocumentSelection, DocumentSelectionOptions, EpubFilter, SelectedDocument,
 };
 use crate::epub_declarations::{EpubDeclarationSource, EpubFileDeclarations};
 use crate::extraction_run_observation::{
-    ExtractionRunObservation, ExtractionRunObserver, ExtractionRunOutcome,
+    ApplicableOutcomeFacts, ExtractionRunObservation, ExtractionRunObserver, ExtractionRunOutcome,
     ExtractionRunOutcomeAccumulator,
 };
-use crate::image_write_pipeline::{ImageWritePipeline, ImageWritePolicy};
+use crate::image_write_pipeline::ImageWritePolicy;
 
 // The run reads its outcome only as a whole value; these two parts of it are
 // named by the in-crate tests, which reach them through `use super::*`.
@@ -30,9 +29,9 @@ use crate::extraction_run_observation::{ConversionFacts, ExtractionOutputKind};
 ///
 /// The request carries the policies that govern the run — any EPUB cover policy
 /// and the Image write policy — as values, and retains no facts derived from
-/// either. An Extraction run consumes it by value, builds Document extraction from
-/// those policies, and asks Document extraction for the derived facts when it
-/// needs them.
+/// either. An Extraction run consumes it by value, derives cover intent and
+/// [`ApplicableOutcomeFacts`] directly from those unpacked policies, and builds
+/// Document extraction from them (ADR-0036).
 ///
 /// [`PartialEq`] is derived only under `cfg(test)`. It lets intake's tests compare
 /// what intake decided against an expected request; production never compares
@@ -72,9 +71,9 @@ impl ExtractionRunRequest {
 
 /// What the run hands Document selection, apart from cover intent.
 ///
-/// Cover intent is absent on purpose: [`run`] reads it from the Document
-/// extraction it builds from the request's policies, so it can never disagree
-/// with the extraction that honours it.
+/// Cover intent is absent on purpose: [`run`] derives it directly from the
+/// request's EPUB cover policy at the moment the run begins, so it can never
+/// disagree with the Document extraction built from that same policy.
 ///
 /// [`PartialEq`] is test-only for the reason given on [`ExtractionRunRequest`].
 #[derive(Debug)]
@@ -106,18 +105,20 @@ pub(crate) fn run(
         epub_cover_policy,
         image_write_policy,
     } = request;
+    // Both facts are derived directly from the unpacked policies here, before
+    // `image_write_policy` moves into Document extraction and before the inner
+    // function receives anything that can extract, so they are fixed at the
+    // moment the run begins rather than cached in the request (ADR-0018, as
+    // amended by ADR-0036).
+    let cover_only = epub_cover_policy.is_some();
+    let applicable_outcome_facts = ApplicableOutcomeFacts::new(
+        image_write_policy.is_conversion_configured(),
+        image_write_policy.gif_destination().map(Path::to_path_buf),
+    );
     // The request carries policies rather than the modules built from them, so
     // that what intake decided stays inspectable; the collaborators exist only
     // from here on.
-    let document_extraction = DocumentExtraction::new(
-        epub_cover_policy,
-        ImageWritePipeline::new(image_write_policy),
-    );
-    // Both facts are read from their single owner here, before the inner
-    // function receives anything that can extract, so they are fixed at the
-    // moment the run begins rather than cached in the request (ADR-0018).
-    let cover_only = document_extraction.is_epub_cover_extraction_configured();
-    let applicable_outcome_facts = document_extraction.applicable_outcome_facts();
+    let document_extraction = DocumentExtraction::new(epub_cover_policy, image_write_policy);
     run_with(
         selection_inputs,
         cover_only,
@@ -132,9 +133,10 @@ pub(crate) fn run(
 /// Sequences one Extraction run against whichever collaborators it is given.
 ///
 /// `cover_only` and `applicable_outcome_facts` arrive as values that [`run`]
-/// read from Document extraction, their single owner, before calling this
+/// derived directly from the request's unpacked policies before calling this
 /// function. They stay separate parameters because cover intent is
-/// classification input, not an Applicable outcome fact group (ADR-0018).
+/// classification input, not an Applicable outcome fact group (ADR-0018, as
+/// amended by ADR-0036).
 ///
 /// `surface` and `declarations` are passed to Document selection unchanged, as
 /// two separate seams rather than a `Dependencies`-shaped bundle (ADR-0018);
@@ -212,13 +214,13 @@ fn run_with(
         // Warnings are forwarded as structured Document extraction facts in their
         // retained order, before any document error; terminal wording belongs to
         // Extraction run presentation (ADR-0035).
-        for warning in facts.get_warnings() {
+        for warning in facts.warnings() {
             observer.on_observation(ExtractionRunObservation::DocumentWarning {
                 path: path.clone(),
                 warning: warning.clone(),
             });
         }
-        outcome_accumulator.fold(&facts);
+        outcome_accumulator.fold(facts.tally());
         if let Some(error) = error {
             outcome_accumulator.record_failed_document();
             observer.on_observation(ExtractionRunObservation::DocumentError {

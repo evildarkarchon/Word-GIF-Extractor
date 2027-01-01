@@ -662,21 +662,27 @@ pub(crate) fn animated_gif(frames: u8) -> Vec<u8> {
     bytes
 }
 
+/// Builds an Image write policy that accepts `formats` and does nothing else.
+///
+/// No Conversion policy and no GIF destination: the default shape tests want when
+/// they are not exercising conversion or GIF routing, so a call site names only
+/// the formats it cares about.
+pub(crate) fn policy_accepting(formats: impl IntoIterator<Item = ImageFormat>) -> ImageWritePolicy {
+    ImageWritePolicy::new(formats.into_iter().collect(), None, None)
+}
+
 /// Builds an Image write pipeline that accepts `formats` and does nothing else.
 ///
-/// No Conversion policy and no GIF destination: the shape nearly every pipeline
-/// test wants, so a call site names only the formats its test is about. A test
-/// that configures conversion uses [`pipeline_converting`], which still names the
-/// target and any GIF destination at the call site; a test that only routes GIFs
-/// spells out both constructors. Either way what is unusual about it stays visible.
+/// Delegates to [`policy_accepting`] so no Conversion policy and no GIF
+/// destination are configured: the shape nearly every pipeline test wants, so a
+/// call site names only the formats its test is about. A test that configures
+/// conversion uses [`pipeline_converting`], which still names the target and any
+/// GIF destination at the call site; a test that only routes GIFs spells out both
+/// constructors. Either way what is unusual about it stays visible.
 pub(crate) fn pipeline_accepting(
     formats: impl IntoIterator<Item = ImageFormat>,
 ) -> ImageWritePipeline {
-    ImageWritePipeline::new(ImageWritePolicy::new(
-        formats.into_iter().collect(),
-        None,
-        None,
-    ))
+    ImageWritePipeline::new(policy_accepting(formats))
 }
 
 /// Builds an Image write pipeline with a default Conversion policy to `target`.

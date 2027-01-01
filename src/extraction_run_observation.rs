@@ -15,14 +15,15 @@
 //! the Extraction run and Extraction run presentation all depend on this module,
 //! and it depends on none of them.
 //!
-//! The outward dependencies are Document extraction and the leaf modules
+//! The only outward crate dependencies are the two leaf modules
 //! `document_extraction_warning` and `emitted_image_tally`. A
 //! [`DocumentExtractionWarning`] is a structured fact transported here without
 //! terminal wording, which belongs to Extraction run presentation, and
-//! [`ExtractionRunOutcomeAccumulator`] folds the facts Document extraction
-//! retains. Document extraction never observes a run, and neither leaf module
-//! imports anything from the Image write pipeline, so no edge can close a cycle
-//! (ADR-0017, as amended by ADR-0035).
+//! [`ExtractionRunOutcomeAccumulator`] is seeded with [`ApplicableOutcomeFacts`]
+//! built by the Extraction run directly from `ImageWritePolicy` and folds each
+//! document's [`EmittedImageTally`] directly. Neither leaf module imports
+//! anything from Document extraction or the Image write pipeline, so no edge can
+//! close a cycle (ADR-0017, as amended by ADR-0035 and ADR-0036).
 //!
 //! # What is deliberately absent
 //!
@@ -35,9 +36,33 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use crate::document_extraction::{ApplicableOutcomeFacts, DocumentExtractionFacts};
 use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::emitted_image_tally::EmittedImageTally;
+
+/// Which optional fact groups an eventual Extraction run outcome may carry.
+///
+/// The value says only that much, plus where routed GIFs go when routing applies:
+/// it carries no counts, no terminal wording, and no outcome classification. It
+/// owns its destination rather than borrowing it, so it carries no lifetime.
+#[derive(Debug)]
+pub(crate) struct ApplicableOutcomeFacts {
+    conversion: bool,
+    gif_destination: Option<PathBuf>,
+}
+
+impl ApplicableOutcomeFacts {
+    /// Builds the facts from whether conversion is configured and where routed GIFs go.
+    ///
+    /// Whether conversion applies and where routed GIFs go are independent facts
+    /// with no invariant between them. Production reads both directly from
+    /// `ImageWritePolicy` when an Extraction run begins (ADR-0036).
+    pub(crate) fn new(conversion: bool, gif_destination: Option<PathBuf>) -> Self {
+        Self {
+            conversion,
+            gif_destination,
+        }
+    }
+}
 
 /// Scope of the Document discovery phase reported in the observation stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,7 +255,7 @@ impl ExtractionRunOutcome {
 /// Builds one [`ExtractionRunOutcome`] from the documents an Extraction run processed.
 ///
 /// The value is seeded from [`ApplicableOutcomeFacts`], folded once per
-/// document with that document's [`DocumentExtractionFacts`], and finished into
+/// document with that document's [`EmittedImageTally`], and finished into
 /// an outcome. Finish takes the run's cover intent and cannot fail.
 ///
 /// This is the one definition of a valid produced outcome. An Extraction run
@@ -267,10 +292,10 @@ pub(crate) struct ExtractionRunOutcomeAccumulator {
 impl ExtractionRunOutcomeAccumulator {
     /// Seeds accumulation with only the fact groups the run's workflow permits.
     ///
-    /// The seed comes from Document extraction's report rather than from the
-    /// Image write policy that owns those facts: naming that policy here would
-    /// give this module a second outward edge, to the Image write pipeline,
-    /// which is the edge ADR-0017 keeps out of this module.
+    /// The Extraction run builds [`ApplicableOutcomeFacts`] directly from
+    /// `ImageWritePolicy` when the run begins (ADR-0036). Taking that seed here
+    /// rather than `ImageWritePolicy` keeps the Image write pipeline out of this
+    /// module's dependencies (ADR-0017).
     ///
     /// `rejected_inputs` is the count Document selection returned. It is a seed
     /// rather than something folded, because selection has finished, and every
@@ -282,22 +307,22 @@ impl ExtractionRunOutcomeAccumulator {
         Self {
             tally: EmittedImageTally::default(),
             documents_with_output: 0,
-            conversion_applicable: applicable.is_conversion_applicable(),
-            gif_destination: applicable.into_gif_destination(),
+            conversion_applicable: applicable.conversion,
+            gif_destination: applicable.gif_destination,
             failed_documents: 0,
             rejected_inputs,
         }
     }
 
-    /// Folds in the facts retained by one completed or failed Document extraction.
+    /// Folds in the [`EmittedImageTally`] produced by one completed or failed Document extraction.
     ///
-    /// The cross-document fold lives here rather than in Document extraction, so
-    /// that module stays stateless across documents.
-    pub(crate) fn fold(&mut self, facts: &DocumentExtractionFacts) {
+    /// Taking only the tally keeps Document extraction warnings out of the fold
+    /// (ADR-0036), and keeping the cross-document fold here rather than in
+    /// Document extraction leaves that module stateless across documents.
+    pub(crate) fn fold(&mut self, tally: EmittedImageTally) {
         // One addition carries every total, so no counter is re-spelled here, and
         // what a document's output was for arrives as its normal-image and cover
         // totals rather than as a classification to merge.
-        let tally = facts.get_tally();
         self.tally += tally;
 
         if tally.emitted() > 0 {
@@ -307,7 +332,7 @@ impl ExtractionRunOutcomeAccumulator {
 
     /// Counts one document whose extraction failed.
     ///
-    /// Separate from [`Self::fold`] because a failed document's facts fold
+    /// Separate from [`Self::fold`] because a failed document's tally folds
     /// exactly like a completed one's -- partial output is still output -- while
     /// the failure itself is a second fact. The run records it where it reports
     /// the document's error, so the outcome counts a failure exactly when the

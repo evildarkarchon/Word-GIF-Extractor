@@ -320,7 +320,8 @@ pub(crate) fn prepare(
 
     // Intake selects all four Image write policy ingredients, so it assembles the
     // policy here and hands the finished value over. The request keeps it as a
-    // value; the Extraction run builds the Image write pipeline from it.
+    // value; the Extraction run reads Applicable outcome facts from it and hands
+    // it to Document extraction (ADR-0036).
     let image_write_policy = ImageWritePolicy::new(allowed_formats, conversion, gif_output)
         .with_image_size_limit(max_image_size);
 

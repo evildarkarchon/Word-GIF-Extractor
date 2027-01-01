@@ -31,7 +31,7 @@ fn one_cover() -> EmittedImageTally {
 
 /// Returns the seed of a run with neither conversion nor GIF routing configured.
 fn no_optional_facts() -> ApplicableOutcomeFacts {
-    ApplicableOutcomeFacts::fabricated(false, None)
+    ApplicableOutcomeFacts::new(false, None)
 }
 
 /// One document as the accumulator receives it: its tally, and whether it failed.
@@ -58,8 +58,8 @@ fn failed(tally: EmittedImageTally) -> FoldedDocument {
 
 /// Seeds an accumulator, folds each document in order, and finishes with the cover intent.
 ///
-/// A failed document's facts fold exactly like a completed one's, and its failure
-/// is recorded beside them, which is the order the run itself uses.
+/// A failed document's tally folds exactly like a completed one's, and its failure
+/// is recorded beside it, which is the order the run itself uses.
 fn accumulate(
     applicable: ApplicableOutcomeFacts,
     documents: Vec<FoldedDocument>,
@@ -77,10 +77,7 @@ fn accumulate_after_rejections(
 ) -> ExtractionRunOutcome {
     let mut accumulator = ExtractionRunOutcomeAccumulator::new(applicable, rejected_inputs);
     for document in documents {
-        accumulator.fold(&DocumentExtractionFacts::fabricated(
-            document.tally,
-            Vec::new(),
-        ));
+        accumulator.fold(document.tally);
         if document.failed {
             accumulator.record_failed_document();
         }
@@ -174,7 +171,7 @@ fn routed_gif_retains_its_count_and_destination() {
     let gif_destination = PathBuf::from("gifs");
 
     let outcome = accumulate(
-        ApplicableOutcomeFacts::fabricated(false, Some(gif_destination.clone())),
+        ApplicableOutcomeFacts::new(false, Some(gif_destination.clone())),
         vec![completed(normal_images_in(&[TallyRole::RoutedGif]))],
         false,
     );
@@ -195,7 +192,7 @@ fn routed_gif_retains_its_count_and_destination() {
 #[test]
 fn applicable_gif_routing_with_nothing_routed_carries_no_routing_facts() {
     let outcome = accumulate(
-        ApplicableOutcomeFacts::fabricated(false, Some(PathBuf::from("gifs"))),
+        ApplicableOutcomeFacts::new(false, Some(PathBuf::from("gifs"))),
         vec![completed(normal_images(2))],
         false,
     );
@@ -251,7 +248,7 @@ fn produced_outcome_sums_conversion_and_gif_routing_totals_across_documents() {
 
     for (case, documents, emitted_images, documents_with_output, conversion, routed_gifs) in cases {
         let outcome = accumulate(
-            ApplicableOutcomeFacts::fabricated(true, Some(gif_destination.clone())),
+            ApplicableOutcomeFacts::new(true, Some(gif_destination.clone())),
             documents,
             false,
         );

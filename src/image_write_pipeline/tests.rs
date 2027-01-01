@@ -84,7 +84,7 @@ fn attempt_required_cover(
     manifest_path: &str,
     mime: &str,
     reader: &mut dyn Read,
-) -> ImageWriteOutcome<(bool, ImageWriteResult)> {
+) -> ImageWriteOutcome<(bool, DocumentExtractionFacts)> {
     let mut has_written_cover = None;
     let result = pipeline.write_required_cover(placement, |cover_scope| {
         cover_scope.attempt(manifest_path, mime, reader)?;
@@ -124,10 +124,10 @@ fn required_cover_defaults_unidentified_evidence_to_jpeg_and_emits_it() {
         has_written_cover,
         "a readable required cover should be a written cover"
     );
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.gifs_routed(), 0);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 0);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().gifs_routed(), 0);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 0);
     // Recorded as a cover, not as a normal image: that pair is exactly what
     // the outcome accumulator reads off the folded tallies to classify a
     // cover-only run's output as covers (`extraction_run_observation.rs`,
@@ -137,11 +137,11 @@ fn required_cover_defaults_unidentified_evidence_to_jpeg_and_emits_it() {
     // normal images — which is what these assertions are here to catch. Do not
     // remove them as unfailable; the invariant they guard belongs to the code
     // under test, not to the fixture.
-    assert_eq!(result.tally.covers(), 1);
-    assert_eq!(result.tally.normal_images(), 0);
+    assert_eq!(result.tally().covers(), 1);
+    assert_eq!(result.tally().normal_images(), 0);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::CoverDefaultToJpeg {
+        result.warnings(),
+        &[DocumentExtractionWarning::CoverDefaultToJpeg {
             mime: "application/octet-stream".to_string(),
         }]
     );
@@ -180,10 +180,10 @@ fn required_cover_filtered_without_emission_leaves_no_written_cover() {
         !has_written_cover,
         "a filtered cover should hand over to the next candidate"
     );
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::UnsupportedCoverFormat {
+        result.warnings(),
+        &[DocumentExtractionWarning::UnsupportedCoverFormat {
             format: ImageFormat::Jpg,
         }]
     );
@@ -213,7 +213,7 @@ fn required_cover_acquisition_failure_permits_another_candidate() {
         !has_written_cover,
         "a tail read failure should permit another cover candidate"
     );
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
 }
 
 /// Proves an unsupported cover conversion still writes the cover, in its original
@@ -244,11 +244,11 @@ fn required_cover_conversion_skip_is_a_written_cover_in_its_original_bytes() {
         has_written_cover,
         "a conversion-skipped cover should be a written cover"
     );
-    assert_eq!(result.tally.covers(), 1);
-    assert_eq!(result.tally.conversion_skipped(), 1);
+    assert_eq!(result.tally().covers(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 1);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ConversionSkipped {
+        result.warnings(),
+        &[DocumentExtractionWarning::ConversionSkipped {
             source_name: "OPS/cover.svg".to_string(),
             format: ImageFormat::Svg,
         }]
@@ -285,10 +285,10 @@ fn required_cover_conversion_failure_is_a_written_cover_in_its_original_bytes() 
         has_written_cover,
         "a cover written after a failed conversion should be a written cover"
     );
-    assert_eq!(result.tally.covers(), 1);
-    assert_eq!(result.tally.conversion_skipped(), 1);
+    assert_eq!(result.tally().covers(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 1);
     assert!(matches!(
-        &result.warnings[..],
+        result.warnings(),
         [DocumentExtractionWarning::ConversionFailed { source_name, detail }]
             if source_name == "OPS/cover.png" && detail == "Failed to decode image"
     ));
@@ -320,11 +320,11 @@ fn animated_gif_under_conversion_is_kept_in_its_original_bytes() {
     )
     .expect("an animated GIF should be emitted");
 
-    assert_eq!(result.tally.emitted(), 2);
-    assert_eq!(result.tally.conversion_skipped(), 1);
-    assert_eq!(result.tally.converted(), 1);
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().conversion_skipped(), 1);
+    assert_eq!(result.tally().converted(), 1);
     assert!(matches!(
-        &result.warnings[..],
+        result.warnings(),
         [DocumentExtractionWarning::AnimatedConversionSkipped { source_name, format: ImageFormat::Gif }]
             if source_name == "word/media/image1.gif"
     ));
@@ -356,10 +356,10 @@ fn required_animated_gif_cover_is_a_written_cover_in_its_original_bytes() {
     .expect("an animated cover should be a normal outcome");
 
     assert!(has_written_cover);
-    assert_eq!(result.tally.covers(), 1);
-    assert_eq!(result.tally.conversion_skipped(), 1);
+    assert_eq!(result.tally().covers(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 1);
     assert!(matches!(
-        &result.warnings[..],
+        result.warnings(),
         [DocumentExtractionWarning::AnimatedConversionSkipped { source_name, .. }]
             if source_name == "OPS/cover.gif"
     ));
@@ -391,10 +391,10 @@ fn required_gif_cover_routes_without_conversion() {
         has_written_cover,
         "a cover routed to the GIF destination should be a written cover"
     );
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.gifs_routed(), 1);
-    assert_eq!(result.tally.converted(), 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().gifs_routed(), 1);
+    assert_eq!(result.tally().converted(), 0);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(gif_dir.join("sample.gif")).unwrap(), b"GIF89a");
     assert!(!output_dir.exists());
 }
@@ -425,12 +425,12 @@ fn emitted_file_is_named_from_the_identified_format() {
     )
     .expect("magic-identified image should be emitted");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.gifs_routed(), 0);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 0);
-    assert!(result.tally.normal_images() > 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().gifs_routed(), 0);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert!(result.tally().normal_images() > 0);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(temp_dir.join("sample.webp")).unwrap(), payload);
 }
 
@@ -450,8 +450,8 @@ fn magic_evidence_outranks_conflicting_extension_and_mime() {
     )
     .expect("magic-identified image should be emitted");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(temp_dir.join("sample.png")).unwrap(), MINIMAL_PNG);
     assert!(!temp_dir.join("sample.jpg").exists());
     assert!(!temp_dir.join("sample.gif").exists());
@@ -485,9 +485,9 @@ fn accepted_source_reuses_its_evidence_prefix_and_emits_the_complete_payload() {
         })
         .expect("normal image write should succeed");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.tally.normal_images() > 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.tally().normal_images() > 0);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(temp_dir.join("sample.png")).unwrap(), original);
 }
 
@@ -520,12 +520,12 @@ fn non_emitting_discovery_outcomes_move_no_counts() {
     )
     .expect("non-emitting sources should be a normal pipeline outcome");
 
-    assert_eq!(result.tally.emitted(), 0);
-    assert_eq!(result.tally.gifs_routed(), 0);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 0);
-    assert_eq!(result.tally.normal_images(), 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 0);
+    assert_eq!(result.tally().gifs_routed(), 0);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert_eq!(result.tally().normal_images(), 0);
+    assert!(result.warnings().is_empty());
 }
 
 #[test]
@@ -543,8 +543,8 @@ fn failed_normal_emission_does_not_report_normal_output() {
     )
     .expect_err("failed Image file emission should abort the pipeline");
 
-    assert_eq!(failure.partial.tally.emitted(), 0);
-    assert_eq!(failure.partial.tally.normal_images(), 0);
+    assert_eq!(failure.partial.tally().emitted(), 0);
+    assert_eq!(failure.partial.tally().normal_images(), 0);
     assert!(!blocked_output.join("sample.png").exists());
 }
 
@@ -571,9 +571,9 @@ fn extension_fallback_warning_precedes_tail_failure_and_later_source_emits() {
         })
         .expect("a later readable source should still be emitted");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert!(matches!(
-        &result.warnings[..],
+        result.warnings(),
         [
             DocumentExtractionWarning::ExtensionFallback {
                 source_name: extension_source_name,
@@ -607,8 +607,8 @@ fn bom_prefixed_svg_at_end_of_evidence_window_is_discovered() {
     )
     .expect("the full SVG evidence window should be inspected");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(temp_dir.join("sample.svg")).unwrap(), svg);
 }
 
@@ -631,11 +631,11 @@ fn multiple_sources_keep_discovery_warnings_before_conversion_warnings() {
     )
     .expect("both accepted sources should be emitted");
 
-    assert_eq!(result.tally.emitted(), 2);
-    assert_eq!(result.tally.conversion_skipped(), 1);
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().conversion_skipped(), 1);
     assert_eq!(
-        result.warnings,
-        vec![
+        result.warnings(),
+        &[
             DocumentExtractionWarning::ExtensionFallback {
                 source_name: "media/first.svg".to_string(),
                 format: ImageFormat::Svg,
@@ -680,7 +680,7 @@ fn earlier_images_are_emitted_before_third_payload_is_fully_read() {
         .expect("three images should be emitted incrementally");
 
     assert!(third.checked);
-    assert_eq!(result.tally.emitted(), 3);
+    assert_eq!(result.tally().emitted(), 3);
     assert!(temp_dir.join("sample_1.png").exists());
     assert!(temp_dir.join("sample_2.png").exists());
     assert!(temp_dir.join("sample_3.png").exists());
@@ -703,10 +703,10 @@ fn path_extension_outranks_mime_and_emits_fallback_warning() {
     )
     .expect("extension fallback image should be written");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ExtensionFallback {
+        result.warnings(),
+        &[DocumentExtractionWarning::ExtensionFallback {
             source_name: "word/media/image.png".to_string(),
             format: ImageFormat::Png,
         }]
@@ -739,11 +739,11 @@ fn every_unreadable_normal_source_warns_whatever_its_name() {
         })
         .expect("unreadable sources should remain non-fatal");
 
-    assert_eq!(result.tally.emitted(), 0);
-    assert_eq!(result.tally.normal_images(), 0);
+    assert_eq!(result.tally().emitted(), 0);
+    assert_eq!(result.tally().normal_images(), 0);
     assert_eq!(
-        result.warnings,
-        vec![
+        result.warnings(),
+        &[
             DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "../outside.png".to_string(),
                 detail: "escaping source could not be opened".to_string(),
@@ -775,11 +775,11 @@ fn normal_conversion_skip_writes_original_and_preserves_warning_order() {
     )
     .expect("normal conversion skip should preserve original bytes");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.conversion_skipped(), 1);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().conversion_skipped(), 1);
     assert_eq!(
-        result.warnings,
-        vec![
+        result.warnings(),
+        &[
             DocumentExtractionWarning::ExtensionFallback {
                 source_name: "media/image.svg".to_string(),
                 format: ImageFormat::Svg,
@@ -810,11 +810,11 @@ fn normal_conversion_failure_writes_original_and_counts_skip() {
     )
     .expect("normal conversion failure should preserve original bytes");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 1);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 1);
     assert!(matches!(
-        &result.warnings[..],
+        result.warnings(),
         [DocumentExtractionWarning::ConversionFailed { source_name, detail }]
             if source_name == "image.png" && detail == "Failed to decode image"
     ));
@@ -844,12 +844,12 @@ fn unconfigured_policy_produces_no_conversion_or_routing_counts() {
     )
     .expect("accepted sources should be written without conversion or routing");
 
-    assert_eq!(result.tally.emitted(), 2);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 0);
-    assert_eq!(result.tally.gifs_routed(), 0);
-    assert!(result.tally.normal_images() > 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert_eq!(result.tally().gifs_routed(), 0);
+    assert!(result.tally().normal_images() > 0);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(temp_dir.join("sample_1.png")).unwrap(), png);
     assert_eq!(fs::read(temp_dir.join("sample_2.gif")).unwrap(), gif);
 }
@@ -871,12 +871,12 @@ fn matching_conversion_target_preserves_original_without_conversion_count() {
     )
     .expect("matching target should preserve source bytes");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 0);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 0);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ExtensionFallback {
+        result.warnings(),
+        &[DocumentExtractionWarning::ExtensionFallback {
             source_name: "image.png".to_string(),
             format: ImageFormat::Png,
         }]
@@ -904,12 +904,12 @@ fn routed_gif_bypasses_conversion() {
     )
     .expect("routed GIF should be written without conversion");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.gifs_routed(), 1);
-    assert_eq!(result.tally.converted(), 0);
-    assert_eq!(result.tally.conversion_skipped(), 0);
-    assert!(result.tally.normal_images() > 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().gifs_routed(), 1);
+    assert_eq!(result.tally().converted(), 0);
+    assert_eq!(result.tally().conversion_skipped(), 0);
+    assert!(result.tally().normal_images() > 0);
+    assert!(result.warnings().is_empty());
     assert_eq!(fs::read(gif_dir.join("sample.gif")).unwrap(), original);
     assert!(!output_dir.exists());
 }
@@ -930,8 +930,8 @@ fn mime_is_used_only_after_magic_and_extension_evidence_fail() {
     )
     .expect("MIME-identified image should be written");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.warnings().is_empty());
     assert_eq!(
         fs::read(temp_dir.join("sample.png")).unwrap(),
         b"unknown bytes"
@@ -951,24 +951,24 @@ fn constructed_results_carry_their_facts_through_the_fold() {
     // roles, so every total draws on the side or sides it should.
     let mut earlier_tally = EmittedImageTally::default();
     earlier_tally.record_cover(TallyRole::Converted);
-    let mut earlier = ImageWriteResult::new(earlier_tally, vec![earlier_warning.clone()]);
+    let mut earlier = DocumentExtractionFacts::new(earlier_tally, vec![earlier_warning.clone()]);
 
     let mut later_tally = EmittedImageTally::default();
     later_tally.record_normal_image(TallyRole::RoutedGif);
     later_tally.record_normal_image(TallyRole::Converted);
     later_tally.record_normal_image(TallyRole::ConversionSkipped);
-    earlier.append(ImageWriteResult::new(
+    earlier.append(DocumentExtractionFacts::new(
         later_tally,
         vec![later_warning.clone()],
     ));
 
-    assert_eq!(earlier.tally.covers(), 1);
-    assert_eq!(earlier.tally.normal_images(), 3);
-    assert_eq!(earlier.tally.emitted(), 4);
-    assert_eq!(earlier.tally.gifs_routed(), 1);
-    assert_eq!(earlier.tally.converted(), 2);
-    assert_eq!(earlier.tally.conversion_skipped(), 1);
-    assert_eq!(earlier.warnings, vec![earlier_warning, later_warning]);
+    assert_eq!(earlier.tally().covers(), 1);
+    assert_eq!(earlier.tally().normal_images(), 3);
+    assert_eq!(earlier.tally().emitted(), 4);
+    assert_eq!(earlier.tally().gifs_routed(), 1);
+    assert_eq!(earlier.tally().converted(), 2);
+    assert_eq!(earlier.tally().conversion_skipped(), 1);
+    assert_eq!(earlier.warnings(), &[earlier_warning, later_warning]);
 }
 
 /// Builds an Image write policy accepting every format, for direct preparation tests.
@@ -1163,14 +1163,14 @@ fn unavailable_required_cover_writes_no_cover_and_keeps_its_acquisition_warning(
         "an unavailable required cover should leave the cover search open"
     );
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+        result.warnings(),
+        &[DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name: "OPS/cover.jpg".to_string(),
             detail: "entry is missing".to_string(),
         }]
     );
-    assert_eq!(result.tally.emitted(), 0);
-    assert_eq!(result.tally.normal_images(), 0);
+    assert_eq!(result.tally().emitted(), 0);
+    assert_eq!(result.tally().normal_images(), 0);
 }
 
 /// Proves the cover scope folds normal fallback facts after the cover attempts' facts.
@@ -1195,8 +1195,8 @@ fn cover_scope_appends_fallback_facts_after_cover_attempt_facts() {
         .expect("a fallback that emits should complete the cover scope");
 
     assert_eq!(
-        result.warnings,
-        vec![
+        result.warnings(),
+        &[
             DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "OPS/cover.jpg".to_string(),
                 detail: "entry is missing".to_string(),
@@ -1207,9 +1207,9 @@ fn cover_scope_appends_fallback_facts_after_cover_attempt_facts() {
             },
         ]
     );
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.normal_images(), 1);
-    assert_eq!(result.tally.covers(), 0);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().normal_images(), 1);
+    assert_eq!(result.tally().covers(), 0);
     assert_eq!(
         fs::read(temp_dir.join("sample.png")).unwrap(),
         b"not actually a png"
@@ -1245,8 +1245,8 @@ fn cover_scope_fallback_emission_failure_keeps_earlier_cover_facts() {
 
     assert!(format!("{:#}", failure.error).contains("Failed to create output directory"));
     assert_eq!(
-        failure.partial.warnings,
-        vec![
+        failure.partial.warnings(),
+        &[
             DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "OPS/cover.jpg".to_string(),
                 detail: "entry is missing".to_string(),
@@ -1257,7 +1257,7 @@ fn cover_scope_fallback_emission_failure_keeps_earlier_cover_facts() {
             },
         ]
     );
-    assert_eq!(failure.partial.tally.emitted(), 0);
+    assert_eq!(failure.partial.tally().emitted(), 0);
 }
 
 /// Parses a test's Image size limit from its command-line spelling.
@@ -1298,10 +1298,10 @@ fn image_past_the_size_limit_warns_and_the_others_number_without_it() {
     )
     .expect("an oversize image should be a warning, not a failure");
 
-    assert_eq!(result.tally.emitted(), 2);
+    assert_eq!(result.tally().emitted(), 2);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
+        result.warnings(),
+        &[DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "word/media/image2.png".to_string(),
             limit: limit_of("4K"),
         }]
@@ -1327,10 +1327,10 @@ fn image_to_convert_past_the_size_limit_warns_before_conversion() {
     )
     .expect("an oversize image should be a warning, not a failure");
 
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
+        result.warnings(),
+        &[DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "word/media/image1.png".to_string(),
             limit: limit_of("4K"),
         }]
@@ -1364,10 +1364,10 @@ fn streamed_conversion_skip_that_fails_to_read_warns_only_for_the_read() {
         })
         .expect("a source that fails to read is a warning, not a failure");
 
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
+        result.warnings(),
+        &[DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name: "word/media/image1.svg".to_string(),
             detail: "injected archive resource failure".to_string(),
         }]
@@ -1396,10 +1396,10 @@ fn required_cover_past_the_size_limit_permits_another_candidate() {
     .expect("an oversize cover should be a typed outcome");
 
     assert!(!has_written_cover);
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ImageSizeLimitExceeded {
+        result.warnings(),
+        &[DocumentExtractionWarning::ImageSizeLimitExceeded {
             source_name: "OPS/cover.png".to_string(),
             limit: limit_of("4K"),
         }]
