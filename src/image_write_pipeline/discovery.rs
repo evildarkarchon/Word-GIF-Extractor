@@ -9,8 +9,6 @@ use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
 
-use super::AcceptedImage;
-
 // SVG inspection searches 1,024 bytes after an optional three-byte UTF-8 BOM.
 pub(super) const FORMAT_EVIDENCE_LIMIT: u64 = 1027;
 // One read per chunk while a payload is streamed to its file. Large enough that a
@@ -152,41 +150,23 @@ struct IdentifiedImage {
     evidence: IdentificationEvidence,
 }
 
-/// One source's typed discovery outcome and phase-ordered warning facts.
+/// One source's discovery result and phase-ordered warning facts.
 ///
-/// `T` is what an accepted source carries: by default the [`AcceptedImage`] whose
-/// whole payload [`discover_image`] buffered, or the [`PendingImage`] that
-/// [`identify_image`] hands on with its payload still to read.
-#[derive(Debug, PartialEq)]
-pub(super) struct DiscoveredImage<T = AcceptedImage> {
-    pub(super) outcome: ArchiveImageDiscoveryOutcome<T>,
+/// `image` is `Some` when the Image write policy accepted the source, carrying
+/// its [`PendingImage`] with its payload still to read past the evidence prefix.
+/// `image` is `None` when the prefix could not be read, when a normal image
+/// remained unidentified, or when the identified format was outside the
+/// requested set; `warnings` carries every warning fact discovery recorded.
+pub(super) struct DiscoveredImage<'reader> {
+    pub(super) image: Option<PendingImage<'reader>>,
     pub(super) warnings: Vec<DocumentExtractionWarning>,
-}
-
-/// Purpose-independent completion state from one archive source discovery attempt.
-#[derive(Debug, PartialEq)]
-pub(super) enum ArchiveImageDiscoveryOutcome<T = AcceptedImage> {
-    /// Image write policy accepted the source; `T` carries its payload.
-    Accepted(T),
-    /// Evidence decided the source is not emitted: an unidentified normal image or
-    /// a format outside the requested set. Nothing is written for it, so a required
-    /// cover ending here hands over to the next cover candidate (ADR-0023).
-    Completed,
-    /// Reading the source failed, recorded as an acquisition warning fact. Kept
-    /// apart from `Completed` because Archive image discovery reports the two
-    /// differently, though either one writes no cover and so hands over.
-    AcquisitionFailed,
-    /// The payload ran past the Image size limit, recorded as a size-limit warning
-    /// fact. Nothing is written for it, so a required cover ending here hands over
-    /// exactly as after a read failure (ADR-0030).
-    ExceededSizeLimit,
 }
 
 /// One accepted source whose payload has been read only as far as its evidence prefix.
 ///
-/// The visitor decides from `format` whether the payload is buffered for conversion
+/// The pipeline decides from `format` whether the payload is buffered for conversion
 /// or streamed to its file, and keeps `source_name` to word a warning if the payload
-/// then runs short.
+/// then runs short or conversion falls back.
 pub(super) struct PendingImage<'reader> {
     pub(super) source_name: String,
     pub(super) format: ImageFormat,
@@ -352,14 +332,6 @@ impl PayloadShortfall {
             },
         }
     }
-
-    /// Returns the discovery outcome a buffered source ends in after this shortfall.
-    fn outcome<T>(&self) -> ArchiveImageDiscoveryOutcome<T> {
-        match self {
-            Self::Unreadable(_) => ArchiveImageDiscoveryOutcome::AcquisitionFailed,
-            Self::ExceedsLimit(_) => ArchiveImageDiscoveryOutcome::ExceededSizeLimit,
-        }
-    }
 }
 
 impl fmt::Display for PayloadShortfall {
@@ -386,47 +358,6 @@ pub(super) enum PayloadCopyError {
     Output(io::Error),
 }
 
-/// Acquires, identifies and buffers one source under the Image write purpose it carries.
-///
-/// Runs [`identify_image`] and then reads an accepted source's whole payload into
-/// memory, held to `limit`. Required covers come through here, as does every
-/// image that has to be converted. A read failure returns `AcquisitionFailed`, and
-/// a payload past the limit returns `ExceededSizeLimit`, each after the warning
-/// facts identification already recorded and with one warning of its own.
-pub(super) fn discover_image(
-    source: &ArchiveImageSource,
-    reader: &mut dyn Read,
-    allowed_formats: &HashSet<ImageFormat>,
-    limit: ImageSizeLimit,
-) -> DiscoveredImage {
-    let DiscoveredImage {
-        outcome,
-        mut warnings,
-    } = identify_image(source, reader, allowed_formats, limit);
-    let outcome = match outcome {
-        ArchiveImageDiscoveryOutcome::Accepted(pending) => match pending.payload.buffer() {
-            Ok(data) => ArchiveImageDiscoveryOutcome::Accepted(AcceptedImage {
-                source_name: pending.source_name,
-                data,
-                format: pending.format,
-            }),
-            Err(shortfall) => {
-                let outcome = shortfall.outcome();
-                warnings.push(shortfall.into_warning(&pending.source_name));
-                outcome
-            }
-        },
-        ArchiveImageDiscoveryOutcome::Completed => ArchiveImageDiscoveryOutcome::Completed,
-        ArchiveImageDiscoveryOutcome::AcquisitionFailed => {
-            ArchiveImageDiscoveryOutcome::AcquisitionFailed
-        }
-        ArchiveImageDiscoveryOutcome::ExceededSizeLimit => {
-            ArchiveImageDiscoveryOutcome::ExceededSizeLimit
-        }
-    };
-    DiscoveredImage { outcome, warnings }
-}
-
 /// Acquires and identifies one source under the Image write purpose it carries,
 /// leaving an accepted source's payload unread past its evidence prefix.
 ///
@@ -438,13 +369,13 @@ pub(super) fn discover_image(
 /// Every source is read; unidentified or filtered sources consume at most 1,027
 /// evidence bytes, and an accepted source's [`AcceptedPayload`] keeps that prefix
 /// and the reader, held to `limit`, for the caller to buffer or stream. A failure
-/// reading the prefix returns `AcquisitionFailed` with the existing warning facts.
+/// reading the prefix returns `image: None` with an acquisition warning fact.
 pub(super) fn identify_image<'reader>(
     source: &ArchiveImageSource,
     reader: &'reader mut dyn Read,
     allowed_formats: &HashSet<ImageFormat>,
     limit: ImageSizeLimit,
-) -> DiscoveredImage<PendingImage<'reader>> {
+) -> DiscoveredImage<'reader> {
     let mut warnings = Vec::new();
     let mut data = Vec::new();
     if let Err(error) = reader.take(FORMAT_EVIDENCE_LIMIT).read_to_end(&mut data) {
@@ -453,7 +384,7 @@ pub(super) fn identify_image<'reader>(
             error,
         ));
         return DiscoveredImage {
-            outcome: ArchiveImageDiscoveryOutcome::AcquisitionFailed,
+            image: None,
             warnings,
         };
     }
@@ -464,7 +395,7 @@ pub(super) fn identify_image<'reader>(
         None => match &source.purpose {
             ImageWritePurpose::NormalImage { .. } => {
                 return DiscoveredImage {
-                    outcome: ArchiveImageDiscoveryOutcome::Completed,
+                    image: None,
                     warnings,
                 };
             }
@@ -499,13 +430,13 @@ pub(super) fn identify_image<'reader>(
             }
         }
         return DiscoveredImage {
-            outcome: ArchiveImageDiscoveryOutcome::Completed,
+            image: None,
             warnings,
         };
     }
 
     DiscoveredImage {
-        outcome: ArchiveImageDiscoveryOutcome::Accepted(PendingImage {
+        image: Some(PendingImage {
             source_name: source.diagnostic_name().to_string(),
             format,
             payload: AcceptedPayload {

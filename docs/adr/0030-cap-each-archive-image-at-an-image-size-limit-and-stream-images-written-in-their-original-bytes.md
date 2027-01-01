@@ -1,5 +1,14 @@
 # Cap each archive image at an Image size limit, and stream images written in their original bytes
 
+> **Amended by ADR-0038.** Required EPUB covers now enter through the same
+> private staging session (`ImageStaging`) and `identify_image` as normal
+> images, and `discover_image`, `ArchiveImageDiscoveryOutcome`, and
+> `PayloadShortfall::outcome` are deleted. Lone covers remain buffered
+> automatically via `ImageFileEmission::stage_streamed`'s
+> `NamingLookahead::Undecided` lookahead rather than a separate
+> `discover_image` path. Every Image size limit, buffering, and streaming
+> rule below stands.
+
 The 2026-11-14 audit (M6) showed that Archive image discovery bounds identification to 1,027 bytes, but then reads an accepted source to its end into one buffer before anything is written, and conversion decodes a second copy. Nothing checked an entry's size. A 522 KB DOCX whose one entry was a PNG signature followed by 512 MiB of zeros wrote a 512 MiB file, and held all of it in memory to do so. The release profile sets `panic = "abort"`, so if that allocation fails, the whole run ends, not just the one document. A batch over downloaded books is exactly where such an archive turns up. Two things are decided here: a ceiling on every source, and writing without a buffer wherever the bytes are emitted unchanged.
 
 ## The Image size limit

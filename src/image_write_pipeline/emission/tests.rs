@@ -6,10 +6,8 @@ use super::*;
 use crate::emitted_image_tally::EmittedImageTally;
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
-use crate::image_write_pipeline::discovery::{ArchiveImageDiscoveryOutcome, identify_image};
-use crate::image_write_pipeline::{
-    ArchiveImageSource, DocumentExtractionFacts, normal_image_recorder,
-};
+use crate::image_write_pipeline::discovery::identify_image;
+use crate::image_write_pipeline::{ArchiveImageSource, DocumentExtractionFacts, tally_recorder};
 use crate::test_support::{
     DiskWatchingReader, FailAfterReader, MINIMAL_PNG, file_names_in, temp_test_dir,
 };
@@ -37,7 +35,7 @@ fn emit_all<'policy>(
     images: Vec<PreparedImage<'policy>>,
 ) -> Result<DocumentExtractionFacts> {
     let mut tally = EmittedImageTally::default();
-    let mut record = normal_image_recorder(&mut tally);
+    let mut record = tally_recorder(&mut tally, EmittedImageTally::record_normal_image);
     let mut emission = ImageFileEmission::new(placement);
     for image in images {
         emission.stage(image, &mut record)?;
@@ -462,7 +460,7 @@ fn png_payload(len: usize, seed: u8) -> Vec<u8> {
 /// Identifies `reader` through Archive image discovery and returns it ready to stream.
 ///
 /// The payload can only be built by discovery, so the test goes through it exactly
-/// as the normal-image visitor does, with `limit` as the Image size limit.
+/// as the pipeline does, with `limit` as the Image size limit.
 fn streamed<'policy, 'reader>(
     reader: &'reader mut dyn Read,
     role: EmittedImageRole<'policy>,
@@ -470,9 +468,9 @@ fn streamed<'policy, 'reader>(
 ) -> StreamedImage<'policy, 'reader> {
     let source = ArchiveImageSource::named("word/media/streamed.bin");
     let discovered = identify_image(&source, reader, &ImageFormat::all_set(), limit);
-    let ArchiveImageDiscoveryOutcome::Accepted(pending) = discovered.outcome else {
-        panic!("a streamed test source should be accepted");
-    };
+    let pending = discovered
+        .image
+        .expect("a streamed test source should be accepted");
     StreamedImage {
         payload: pending.payload,
         format: pending.format,
@@ -527,7 +525,7 @@ fn streamed_images_are_numbered_in_arrival_order_byte_for_byte() {
         png_payload(150_000, 3),
     ];
     let mut tally = EmittedImageTally::default();
-    let mut record = normal_image_recorder(&mut tally);
+    let mut record = tally_recorder(&mut tally, EmittedImageTally::record_normal_image);
 
     let mut emission = ImageFileEmission::new(&placement);
     for payload in &payloads {
@@ -693,7 +691,7 @@ fn streamed_source_running_short_while_numbering_leaves_no_gap() {
     let second = png_payload(150_000, 2);
     let fourth = png_payload(150_000, 4);
     let mut tally = EmittedImageTally::default();
-    let mut record = normal_image_recorder(&mut tally);
+    let mut record = tally_recorder(&mut tally, EmittedImageTally::record_normal_image);
 
     let mut emission = ImageFileEmission::new(&placement);
     for payload in [&first, &second] {

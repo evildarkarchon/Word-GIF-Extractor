@@ -1,5 +1,14 @@
 # Give Image file emission the whole naming decision
 
+> **Amended by ADR-0038.** Unifying the two visitors' per-image paths, left
+> out of scope below, is now done through one private staging session
+> (`ImageStaging`) shared by `ArchiveImageVisitor` and
+> `RequiredCoverVisitor::attempt`. Both paths now run `identify_image`,
+> `plan_preparation`, and `ImageFileEmission` while keeping each visitor
+> statically bound to its own recording method (`record_normal_image` or
+> `record_cover`) via `tally_role`. Everything decided below for Image file
+> emission stands.
+
 A maintainer who wants to know what the Image write pipeline will call a file has to piece one rule together from four places in two modules. A lone image is named after the Output placement's base name and several are numbered, so the normal-image visitor holds its first prepared image back until a second arrives or the traversal ends. That wait is `NormalImageNaming`, a three-state machine (undecided, one image pending, numbering) that sits beside the visitor's discovery, conversion and fact bookkeeping. A required-cover attempt builds an `ImageFileEmission` with `OutputNaming::Singular` itself, restating a rule the visitor already decides by lookahead. `emit_prepared_image` chooses each file's directory from its Emitted image role, the GIF destination for a routed GIF and the Output placement's directory for everything else, and hands that directory to Image file emission on every image. Image file emission holds only the tail of the rule. It owns the ordinal and the collision suffix, but it takes its singular-or-numbered mode from its caller and is passed the output directory per image, although its base name is fixed when it is built. The glossary already assigns this work to Image file emission: its Output placement entry excludes "collision handling and per-image naming, which belong to Image file emission". The code does not match. The README's rule that a routed GIF keeps its place in the count is pinned only through `write_from`, by a test that also exercises discovery, preparation and routing, and no test drives Image file emission's own interface at all.
 
 Image file emission becomes the Image write pipeline's single owner of naming and placement for one pipeline invocation under one Output placement. It decides:
