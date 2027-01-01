@@ -1,8 +1,8 @@
 //! Emitted image tally: the one record of what an Image write pipeline emitted.
 //!
-//! A leaf module that imports nothing from the crate. The Image write pipeline,
-//! Document extraction and the Extraction run observation module all import it, so
-//! every dependency edge points into it and none can close a cycle (ADR-0017).
+//! A leaf module that imports nothing from the crate. The Image write pipeline
+//! and the Extraction run observation module import it, so every dependency edge
+//! points into it and none can close a cycle (ADR-0017, as amended by ADR-0036).
 
 use std::ops::AddAssign;
 

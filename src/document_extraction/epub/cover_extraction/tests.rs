@@ -140,13 +140,13 @@ fn the_declared_cover_is_attempted_before_the_filename_candidate() {
         .expect("retried cover candidates should complete without fallback");
 
     assert_eq!(
-        result.warnings,
-        vec![
+        result.warnings(),
+        &[
             not_found("OEBPS/images/z-art.png"),
             not_found("OEBPS/images/cover.jpg"),
         ]
     );
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
 }
 
 #[test]
@@ -190,8 +190,8 @@ fn the_filename_cover_is_the_first_deterministic_jpeg_family_candidate() {
             expected_files,
             "unexpected filename-cover decision for .{extension}"
         );
-        assert_eq!(result.tally.covers(), usize::from(should_match));
-        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(result.tally().covers(), usize::from(should_match));
+        assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     }
 
     // Two JPEG-family covers: the earlier catalog entry wins, so the decision is fixed
@@ -216,7 +216,7 @@ fn the_filename_cover_is_the_first_deterministic_jpeg_family_candidate() {
         )
         .expect("the first deterministic filename candidate should complete the decision");
 
-    assert_eq!(result.tally.covers(), 1);
+    assert_eq!(result.tally().covers(), 1);
     assert_eq!(fixture.written_files(), vec!["Book.jpg".to_string()]);
     assert_eq!(
         fs::read(fixture.output_dir.join("Book.jpg")).unwrap(),
@@ -308,10 +308,10 @@ fn a_written_cover_is_terminal_before_the_filename_candidate_and_fallback() {
             cover_payload,
             "{case}"
         );
-        assert_eq!(result.warnings, vec![warning], "{case}");
-        assert_eq!(result.tally.covers(), 1, "{case}");
-        assert_eq!(result.tally.conversion_skipped(), 1, "{case}");
-        assert_eq!(result.tally.normal_images(), 0, "{case}");
+        assert_eq!(result.warnings(), &[warning], "{case}");
+        assert_eq!(result.tally().covers(), 1, "{case}");
+        assert_eq!(result.tally().conversion_skipped(), 1, "{case}");
+        assert_eq!(result.tally().normal_images(), 0, "{case}");
     }
 }
 
@@ -355,13 +355,13 @@ fn a_filtered_declared_cover_hands_over_to_the_filename_candidate() {
         filename_cover
     );
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::UnsupportedCoverFormat {
+        result.warnings(),
+        &[DocumentExtractionWarning::UnsupportedCoverFormat {
             format: ImageFormat::Png,
         }]
     );
-    assert_eq!(result.tally.covers(), 1);
-    assert_eq!(result.tally.normal_images(), 0);
+    assert_eq!(result.tally().covers(), 1);
+    assert_eq!(result.tally().normal_images(), 0);
 }
 
 #[test]
@@ -391,11 +391,11 @@ fn an_unreadable_declared_cover_hands_over_to_the_filename_candidate() {
         )
         .expect("an unreadable declared cover should allow the filename candidate");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.normal_images(), 0);
-    assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().normal_images(), 0);
+    assert_eq!(result.warnings().len(), 1, "{:?}", result.warnings());
     assert_eq!(
-        acquisition_failure_sources(&result.warnings),
+        acquisition_failure_sources(result.warnings()),
         vec!["OEBPS/images/art.jpg"]
     );
     assert_eq!(
@@ -428,8 +428,8 @@ fn cover_retry_warnings_precede_the_normal_fallback_warning() {
 
     // Each unreadable candidate warns once, so fallback did not revisit either one.
     assert_eq!(
-        result.warnings,
-        vec![
+        result.warnings(),
+        &[
             not_found("OEBPS/images/missing.png"),
             not_found("OEBPS/images/cover.jpg"),
             DocumentExtractionWarning::ExtensionFallback {
@@ -438,8 +438,8 @@ fn cover_retry_warnings_precede_the_normal_fallback_warning() {
             },
         ]
     );
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.tally.normal_images() > 0);
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.tally().normal_images() > 0);
     assert_eq!(fixture.written_files(), vec!["Book.png".to_string()]);
 }
 
@@ -482,14 +482,14 @@ fn cover_retries_precede_partial_normal_fallback_facts() {
         .expect_err("a fallback emission failure should retain earlier normal output");
 
     assert!(format!("{:#}", failure.error).contains("Failed to create output directory"));
-    assert_eq!(failure.partial.tally.emitted(), 1);
-    assert_eq!(failure.partial.tally.converted(), 1);
-    assert_eq!(failure.partial.tally.gifs_routed(), 0);
-    assert_eq!(failure.partial.tally.conversion_skipped(), 0);
-    assert!(failure.partial.tally.normal_images() > 0);
+    assert_eq!(failure.partial.tally().emitted(), 1);
+    assert_eq!(failure.partial.tally().converted(), 1);
+    assert_eq!(failure.partial.tally().gifs_routed(), 0);
+    assert_eq!(failure.partial.tally().conversion_skipped(), 0);
+    assert!(failure.partial.tally().normal_images() > 0);
     assert_eq!(
-        failure.partial.warnings,
-        vec![
+        failure.partial.warnings(),
+        &[
             not_found("OEBPS/images/missing.png"),
             not_found("OEBPS/images/cover.jpg"),
             not_found("OEBPS/images/absent.png"),
@@ -533,15 +533,15 @@ fn a_routed_gif_fact_precedes_a_later_normal_fallback_failure() {
         .expect_err("a later normal emission failure should retain the routed GIF");
 
     assert!(format!("{:#}", failure.error).contains("Failed to create output directory"));
-    assert_eq!(failure.partial.tally.emitted(), 1);
-    assert_eq!(failure.partial.tally.gifs_routed(), 1);
-    assert_eq!(failure.partial.tally.converted(), 0);
-    assert!(failure.partial.tally.normal_images() > 0);
+    assert_eq!(failure.partial.tally().emitted(), 1);
+    assert_eq!(failure.partial.tally().gifs_routed(), 1);
+    assert_eq!(failure.partial.tally().converted(), 0);
+    assert!(failure.partial.tally().normal_images() > 0);
     // The cover warnings come first: the routed GIF is a fallback fact, and fallback
     // ran only after both cover candidates had been tried.
     assert_eq!(
-        failure.partial.warnings,
-        vec![
+        failure.partial.warnings(),
+        &[
             not_found("OEBPS/images/missing.png"),
             not_found("OEBPS/images/cover.jpg"),
         ]
@@ -589,13 +589,13 @@ fn an_already_attempted_identity_is_not_retried() {
     // exclusion. A readable attempted identity now reaches fallback too, since a
     // filtered cover writes nothing and hands over (ADR-0023); Document extraction's
     // `epub_cover_fallback_runs_when_no_candidate_writes_a_cover` covers that case.
-    assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    assert_eq!(result.warnings().len(), 1, "{:?}", result.warnings());
     assert_eq!(
-        acquisition_failure_sources(&result.warnings),
+        acquisition_failure_sources(result.warnings()),
         vec!["OEBPS/images/cover%2Ejpg"]
     );
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.tally.normal_images() > 0);
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.tally().normal_images() > 0);
     assert_eq!(fixture.written_files(), vec!["Book.png".to_string()]);
     assert_eq!(
         fs::read(fixture.output_dir.join("Book.png")).unwrap(),
@@ -636,10 +636,10 @@ fn a_fatal_cover_emission_stops_the_filename_candidate_and_normal_fallback() {
         .expect_err("a fatal cover emission should abort the decision");
 
     assert!(format!("{:#}", failure.error).contains("Failed to create output directory"));
-    assert_eq!(failure.partial.tally.emitted(), 0);
-    assert_eq!(failure.partial.tally.gifs_routed(), 0);
-    assert_eq!(failure.partial.tally.normal_images(), 0);
-    assert!(failure.partial.warnings.is_empty());
+    assert_eq!(failure.partial.tally().emitted(), 0);
+    assert_eq!(failure.partial.tally().gifs_routed(), 0);
+    assert_eq!(failure.partial.tally().normal_images(), 0);
+    assert!(failure.partial.warnings().is_empty());
     // The filename candidate and the fallback page both write into the output
     // directory, which stayed empty, so neither was reached.
     assert!(fixture.written_files().is_empty());
@@ -675,12 +675,12 @@ fn a_cover_emission_error_propagates_with_its_retained_facts() {
         .expect_err("an emission failure must abort cover extraction");
 
     assert!(format!("{:#}", failure.error).contains("Failed to create output directory"));
-    assert_eq!(failure.partial.tally.emitted(), 0);
+    assert_eq!(failure.partial.tally().emitted(), 0);
     // Fallback would have added the page's extension-fallback warning, so its absence
     // shows the failed cover emission ended the sequence.
     assert_eq!(
-        failure.partial.warnings,
-        vec![
+        failure.partial.warnings(),
+        &[
             not_found("OEBPS/images/missing.png"),
             DocumentExtractionWarning::CoverDefaultToJpeg {
                 mime: "application/octet-stream".to_string(),

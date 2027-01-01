@@ -7,7 +7,9 @@ use crate::emitted_image_tally::EmittedImageTally;
 use crate::image_format::ImageFormat;
 use crate::image_size_limit::ImageSizeLimit;
 use crate::image_write_pipeline::discovery::{ArchiveImageDiscoveryOutcome, identify_image};
-use crate::image_write_pipeline::{ArchiveImageSource, ImageWriteResult, normal_image_recorder};
+use crate::image_write_pipeline::{
+    ArchiveImageSource, DocumentExtractionFacts, normal_image_recorder,
+};
 use crate::test_support::{FailAfterReader, MINIMAL_PNG, file_names_in, temp_test_dir};
 
 /// Builds one prepared image by hand, as preparation would have handed it over.
@@ -31,7 +33,7 @@ fn prepared<'policy>(
 fn emit_all<'policy>(
     placement: &OutputPlacement,
     images: Vec<PreparedImage<'policy>>,
-) -> Result<ImageWriteResult> {
+) -> Result<DocumentExtractionFacts> {
     let mut tally = EmittedImageTally::default();
     let mut record = normal_image_recorder(&mut tally);
     let mut emission = ImageFileEmission::new(placement);
@@ -39,7 +41,7 @@ fn emit_all<'policy>(
         emission.stage(image, &mut record)?;
     }
     emission.finish(record)?;
-    Ok(ImageWriteResult::new(tally, Vec::new()))
+    Ok(DocumentExtractionFacts::new(tally, Vec::new()))
 }
 
 /// Verifies a lone image is named after the base name alone, with no ordinal.
@@ -57,7 +59,7 @@ fn lone_staged_image_is_written_under_the_base_name_once_emission_finishes() {
     )
     .expect("a lone staged image should be written");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(fs::read(temp_dir.join("sample.png")).unwrap(), MINIMAL_PNG);
     assert!(!temp_dir.join("sample_1.png").exists());
 }
@@ -85,7 +87,7 @@ fn destination_directory_does_not_exist_until_a_file_is_written_to_it() {
     )
     .expect("a lone routed GIF should be written");
 
-    assert_eq!(result.tally.gifs_routed(), 1);
+    assert_eq!(result.tally().gifs_routed(), 1);
     assert_eq!(fs::read(gif_dir.join("sample.gif")).unwrap(), gif);
     assert!(!output_dir.exists());
 }
@@ -249,8 +251,8 @@ fn numbering_follows_document_position_across_routed_gifs() {
     )
     .expect("a normal image and a routed GIF should both be written");
 
-    assert_eq!(result.tally.emitted(), 2);
-    assert_eq!(result.tally.gifs_routed(), 1);
+    assert_eq!(result.tally().emitted(), 2);
+    assert_eq!(result.tally().gifs_routed(), 1);
     assert_eq!(fs::read(output_dir.join("sample_1.png")).unwrap(), png);
     assert_eq!(fs::read(gif_dir.join("sample_2.gif")).unwrap(), gif);
     assert!(!gif_dir.join("sample_1.gif").exists());
@@ -344,7 +346,7 @@ fn existing_output_is_preserved_and_uses_compatible_collision_suffix() {
     )
     .expect("colliding image emission should succeed");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(
         fs::read(temp_dir.join("shared.png")).expect("existing output should remain readable"),
         b"existing"

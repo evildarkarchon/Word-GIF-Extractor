@@ -159,7 +159,7 @@ fn extension_fallback(source_name: &str) -> DocumentExtractionWarning {
 
 /// Fabricates a completed outcome from a tally, with no warnings.
 fn completed(tally: EmittedImageTally) -> DocumentExtractionOutcome {
-    DocumentExtractionOutcome::Completed(DocumentExtractionFacts::fabricated(tally, Vec::new()))
+    DocumentExtractionOutcome::Completed(DocumentExtractionFacts::new(tally, Vec::new()))
 }
 
 /// Fabricates the completed outcome of a document that emitted nothing, such as a DOCX without media.
@@ -801,7 +801,7 @@ fn run_retains_partial_facts_and_continues_after_document_failure() {
         .with_outcome(
             failing_path.clone(),
             failed(
-                DocumentExtractionFacts::fabricated(
+                DocumentExtractionFacts::new(
                     normal_images(2),
                     vec![
                         extension_fallback("word/media/first.png"),
@@ -922,7 +922,7 @@ fn run_carries_document_extraction_warnings_with_originating_paths() {
     let mut document_extraction = ScriptedDocumentExtraction::new()
         .with_outcome(
             first_path.clone(),
-            DocumentExtractionOutcome::Completed(DocumentExtractionFacts::fabricated(
+            DocumentExtractionOutcome::Completed(DocumentExtractionFacts::new(
                 normal_images(2),
                 vec![
                     extension_fallback("word/media/alpha.png"),
@@ -932,7 +932,7 @@ fn run_carries_document_extraction_warnings_with_originating_paths() {
         )
         .with_outcome(
             second_path.clone(),
-            DocumentExtractionOutcome::Completed(DocumentExtractionFacts::fabricated(
+            DocumentExtractionOutcome::Completed(DocumentExtractionFacts::new(
                 normal_images(1),
                 vec![extension_fallback("word/media/beta.png")],
             )),
@@ -1017,14 +1017,14 @@ fn every_failed_document_is_counted_in_the_outcome() {
         .with_outcome(
             partial_path.clone(),
             failed(
-                DocumentExtractionFacts::fabricated(normal_images(1), Vec::new()),
+                DocumentExtractionFacts::new(normal_images(1), Vec::new()),
                 "scripted failure after one image",
             ),
         )
         .with_outcome(
             broken_path.clone(),
             failed(
-                DocumentExtractionFacts::fabricated(EmittedImageTally::default(), Vec::new()),
+                DocumentExtractionFacts::new(EmittedImageTally::default(), Vec::new()),
                 "scripted failure before any image",
             ),
         )

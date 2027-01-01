@@ -76,9 +76,9 @@ fn declared_cover_resource_is_acquired_and_emitted_as_one_file() {
     let result = extract(selected, Some(EpubCoverPolicy::CoverOnly), &pipeline)
         .expect("a declared cover should be acquired and emitted");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.normal_images(), 0);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().normal_images(), 0);
+    assert!(result.warnings().is_empty());
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.jpg")).unwrap(),
         cover
@@ -111,7 +111,7 @@ fn extracts_epub_resource_by_magic_before_declared_extension_and_mime() {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert!(output_dir.join("Tester - Magic Test.png").exists());
     assert!(!output_dir.join("Tester - Magic Test.jpg").exists());
 }
@@ -136,7 +136,7 @@ fn extracts_epub_resource_by_magic_without_declared_image_hints() {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert!(output_dir.join("Tester - Magic Test.png").exists());
 }
 
@@ -160,9 +160,9 @@ fn missing_manifest_resource_warns_and_later_image_is_extracted() {
     let result =
         extract(selected, None, &pipeline).expect("a missing resource should not abort the EPUB");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert!(matches!(
-        &result.warnings[..],
+        result.warnings(),
         [DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
             source_name,
             detail,
@@ -201,7 +201,7 @@ fn epub_batch_output_uses_resolved_path_order() {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 2);
+    assert_eq!(result.tally().emitted(), 2);
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test_1.png")).unwrap(),
         first_by_path
@@ -238,7 +238,7 @@ fn percent_decoded_resource_sorts_by_resolved_zip_path() {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 2);
+    assert_eq!(result.tally().emitted(), 2);
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test_1.png")).unwrap(),
         first_by_resolved_path
@@ -266,7 +266,7 @@ fn percent_decoded_manifest_path_falls_back_to_matching_zip_entry() {
     let result = extract(selected, None, &pipeline)
         .expect("percent-decoded lookup should preserve EPUB crate behavior");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.png")).unwrap(),
         MINIMAL_PNG
@@ -297,7 +297,7 @@ fn exact_manifest_path_wins_before_percent_decoded_alias() {
     let result =
         extract(selected, None, &pipeline).expect("exact ZIP lookup should take precedence");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.png")).unwrap(),
         exact_payload
@@ -326,7 +326,7 @@ fn archive_open_failure_after_selection_is_a_fatal_extraction_error() {
         "unexpected failure: {}",
         failure.error
     );
-    assert_eq!(failure.partial.tally.emitted(), 0);
+    assert_eq!(failure.partial.tally().emitted(), 0);
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn archive_parse_failure_after_selection_is_a_fatal_extraction_error() {
         "unexpected failure: {}",
         failure.error
     );
-    assert_eq!(failure.partial.tally.emitted(), 0);
+    assert_eq!(failure.partial.tally().emitted(), 0);
 }
 
 /// Proves that several distinct manifest spellings resolve to one Archive resource identity.
@@ -399,11 +399,11 @@ fn aliasing_manifest_spellings_resolve_to_one_archive_identity() {
     // One acquisition warning for three spellings is the observable form of one identity:
     // the two aliases were neither attempted again nor revisited by normal fallback.
     assert_eq!(
-        acquisition_failure_sources(&result.warnings),
+        acquisition_failure_sources(result.warnings()),
         vec!["OEBPS/images/cover%2Ejpg"]
     );
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.tally.normal_images() > 0);
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.tally().normal_images() > 0);
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.png")).unwrap(),
         MINIMAL_PNG
@@ -436,8 +436,8 @@ fn assert_reference_is_emitted(test_name: &str, href: &str, entry: &str) {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 1, "{href} should be emitted");
-    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.tally().emitted(), 1, "{href} should be emitted");
+    assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.png")).unwrap(),
         MINIMAL_PNG
@@ -495,7 +495,7 @@ fn numbered_output_follows_resolved_rather_than_raw_reference_order() {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 2);
+    assert_eq!(result.tally().emitted(), 2);
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test_1.png")).unwrap(),
         first_resolved
@@ -539,9 +539,9 @@ fn parent_relative_required_cover_is_emitted_without_falling_back() {
     )
     .expect("a parent-relative cover should be acquired and emitted");
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert_eq!(result.tally.normal_images(), 0);
-    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.tally().emitted(), 1);
+    assert_eq!(result.tally().normal_images(), 0);
+    assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.jpg")).unwrap(),
         cover
@@ -570,10 +570,10 @@ fn invalid_percent_escape_warning_names_the_resolved_reference() {
 
     let result = extract(selected, None, &pipeline).expect("EPUB extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 0);
+    assert_eq!(result.tally().emitted(), 0);
     assert!(
         matches!(
-            &result.warnings[..],
+            result.warnings(),
             [DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name,
                 detail,
@@ -583,7 +583,7 @@ fn invalid_percent_escape_warning_names_the_resolved_reference() {
                     two hexadecimal digits"
         ),
         "{:?}",
-        result.warnings
+        result.warnings()
     );
 }
 
@@ -610,10 +610,10 @@ fn escaping_reference_warns_and_later_image_is_extracted() {
     let result = extract(selected, None, &pipeline)
         .expect("an escaping reference should not abort the EPUB");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert!(
         matches!(
-            &result.warnings[..],
+            result.warnings(),
             [DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name,
                 detail,
@@ -621,7 +621,7 @@ fn escaping_reference_warns_and_later_image_is_extracted() {
                 && detail == "EPUB resource outside the archive: OEBPS/../../outside.png"
         ),
         "{:?}",
-        result.warnings
+        result.warnings()
     );
     assert_eq!(
         fs::read(output_dir.join("Tester - Magic Test.png")).unwrap(),

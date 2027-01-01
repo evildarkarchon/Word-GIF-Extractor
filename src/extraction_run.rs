@@ -213,13 +213,13 @@ fn run_with(
         // Warnings are forwarded as structured Document extraction facts in their
         // retained order, before any document error; terminal wording belongs to
         // Extraction run presentation (ADR-0035).
-        for warning in facts.get_warnings() {
+        for warning in facts.warnings() {
             observer.on_observation(ExtractionRunObservation::DocumentWarning {
                 path: path.clone(),
                 warning: warning.clone(),
             });
         }
-        outcome_accumulator.fold(facts.get_tally());
+        outcome_accumulator.fold(facts.tally());
         if let Some(error) = error {
             outcome_accumulator.record_failed_document();
             observer.on_observation(ExtractionRunObservation::DocumentError {

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::conversion::{ConversionPolicy, ConversionRequest, ConversionTarget};
+use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::document_search_surface::FilesystemSearchSurface;
 use crate::document_selection::{DocumentSelectionOptions, EpubFilter, select_documents};
 use crate::epub_declarations::EpubFileDeclarations;
@@ -30,7 +31,7 @@ fn conversion_policy(target: ConversionTarget) -> ConversionPolicy {
 /// `(n, 0)` with `n > 0` is output that included normal images, `(0, n)` is
 /// covers only, and `(0, 0)` is nothing emitted (ADR-0017).
 fn normal_images_and_covers(facts: &DocumentExtractionFacts) -> (usize, usize) {
-    let tally = facts.get_tally();
+    let tally = facts.tally();
     (tally.normal_images(), tally.covers())
 }
 
@@ -136,7 +137,7 @@ fn failed_extraction_retains_document_extraction_facts() {
 
     assert_eq!(normal_images_and_covers(&facts), (1, 0));
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[DocumentExtractionWarning::ExtensionFallback {
             source_name: "word/media/first.png".to_string(),
             format: ImageFormat::Png,
@@ -182,12 +183,12 @@ fn docx_warnings_keep_source_format_detail_multiplicity_and_phase_order() {
         panic!("warning-producing DOCX extraction should complete");
     };
 
-    let tally = facts.get_tally();
+    let tally = facts.tally();
     assert_eq!(tally.emitted(), 4);
     assert_eq!(tally.converted(), 0);
     assert_eq!(tally.conversion_skipped(), 4);
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[
             DocumentExtractionWarning::ExtensionFallback {
                 source_name: "word/media/extension.png".to_string(),
@@ -247,9 +248,9 @@ fn epub_normal_image_conversion_warnings_name_each_source_image() {
         panic!("EPUB extraction with failing conversions should complete");
     };
 
-    assert_eq!(facts.get_tally().conversion_skipped(), 2);
+    assert_eq!(facts.tally().conversion_skipped(), 2);
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[
             DocumentExtractionWarning::ConversionFailed {
                 source_name: "OEBPS/images/first.png".to_string(),
@@ -291,7 +292,7 @@ fn epub_cover_warnings_keep_declared_mime_and_filtered_format() {
         panic!("unidentified required cover should default and complete");
     };
     assert_eq!(
-        unidentified_facts.get_warnings(),
+        unidentified_facts.warnings(),
         &[DocumentExtractionWarning::CoverDefaultToJpeg {
             mime: "application/x-cover-art".to_string(),
         }]
@@ -316,7 +317,7 @@ fn epub_cover_warnings_keep_declared_mime_and_filtered_format() {
         panic!("filtered required cover should complete without emission");
     };
     assert_eq!(
-        filtered_facts.get_warnings(),
+        filtered_facts.warnings(),
         &[DocumentExtractionWarning::UnsupportedCoverFormat {
             format: ImageFormat::Png,
         }]
@@ -358,7 +359,7 @@ fn epub_filtered_declared_cover_hands_over_to_the_filename_cover() {
     };
 
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[DocumentExtractionWarning::UnsupportedCoverFormat {
             format: ImageFormat::Png,
         }]
@@ -423,7 +424,7 @@ fn epub_cover_fallback_runs_when_no_candidate_writes_a_cover() {
     };
 
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[FILTERED_PNG_COVER_WARNING, FILTERED_PNG_COVER_WARNING]
     );
     assert_eq!(normal_images_and_covers(&facts), (1, 0));
@@ -456,7 +457,7 @@ fn epub_cover_only_writes_nothing_when_no_candidate_writes_a_cover() {
     };
 
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[FILTERED_PNG_COVER_WARNING, FILTERED_PNG_COVER_WARNING]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 0));
@@ -504,9 +505,9 @@ fn epub_routed_gif_cover_ends_the_search_before_the_filename_candidate_and_fallb
         panic!("a routed GIF cover should complete");
     };
 
-    assert!(facts.get_warnings().is_empty());
+    assert!(facts.warnings().is_empty());
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
-    assert_eq!(facts.get_tally().gifs_routed(), 1);
+    assert_eq!(facts.tally().gifs_routed(), 1);
     assert_eq!(file_names_in(&gif_dir), ["Test.gif"]);
     assert!(
         file_names_in(&output_dir).is_empty(),
@@ -552,15 +553,15 @@ fn epub_unconvertible_cover_is_written_in_its_original_format_as_a_conversion_sk
     };
 
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[DocumentExtractionWarning::ConversionSkipped {
             source_name: "OEBPS/images/art.svg".to_string(),
             format: ImageFormat::Svg,
         }]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
-    assert_eq!(facts.get_tally().conversion_skipped(), 1);
-    assert_eq!(facts.get_tally().converted(), 0);
+    assert_eq!(facts.tally().conversion_skipped(), 1);
+    assert_eq!(facts.tally().converted(), 0);
     assert_eq!(file_names_in(&output_dir), ["Test.svg"]);
     assert_eq!(
         fs::read(output_dir.join("Test.svg")).expect("written cover should be readable"),
@@ -600,14 +601,14 @@ fn epub_undecodable_cover_is_written_in_its_original_bytes_and_its_warning_names
     };
 
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[DocumentExtractionWarning::ConversionFailed {
             source_name: "OEBPS/images/art.png".to_string(),
             detail: "Failed to decode image".to_string(),
         }]
     );
     assert_eq!(normal_images_and_covers(&facts), (0, 1));
-    assert_eq!(facts.get_tally().conversion_skipped(), 1);
+    assert_eq!(facts.tally().conversion_skipped(), 1);
     assert_eq!(file_names_in(&output_dir), ["Test.png"]);
     assert_eq!(
         fs::read(output_dir.join("Test.png")).expect("written cover should be readable"),
@@ -647,7 +648,7 @@ fn epub_cover_retry_warnings_precede_filename_retry_and_normal_fallback() {
 
     assert_eq!(normal_images_and_covers(&facts), (1, 0));
     assert_eq!(
-        facts.get_warnings(),
+        facts.warnings(),
         &[
             DocumentExtractionWarning::ArchiveImageAcquisitionFailed {
                 source_name: "OEBPS/images/missing.png".to_string(),

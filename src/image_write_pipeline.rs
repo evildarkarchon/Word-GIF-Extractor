@@ -74,26 +74,41 @@ impl ImageWritePolicy {
     }
 }
 
-/// Complete observable outcome of one Image write pipeline invocation.
+/// Opaque facts produced by the Image write pipeline and retained unchanged by
+/// a Document extraction outcome (ADR-0017, as amended by ADR-0035 and ADR-0036).
 ///
-/// The Emitted image tally records whether each emitted image was a normal image
-/// or a cover, so no separate normal-output flag travels beside it.
+/// The facts are the document's Emitted image tally and its ordered Document
+/// extraction warnings, and nothing derived from them: the tally records
+/// whether each emitted image was a normal image or a cover, so no separate
+/// normal-output flag travels beside it.
 #[derive(Debug, Default)]
-pub(crate) struct ImageWriteResult {
-    pub(crate) tally: EmittedImageTally,
-    pub(crate) warnings: Vec<DocumentExtractionWarning>,
+pub(crate) struct DocumentExtractionFacts {
+    tally: EmittedImageTally,
+    warnings: Vec<DocumentExtractionWarning>,
 }
 
-impl ImageWriteResult {
-    /// Creates one complete Image write pipeline outcome from already-produced facts.
+impl DocumentExtractionFacts {
+    /// Builds facts from an Emitted image tally and ordered Document extraction warnings.
     ///
     /// There is nothing to validate: a tally can only grow by recording images, so
-    /// its totals are consistent however it was built.
-    fn new(tally: EmittedImageTally, warnings: Vec<DocumentExtractionWarning>) -> Self {
+    /// its totals are consistent however it was built, and
+    /// [`DocumentExtractionWarning`] is a structured fact whose terminal wording
+    /// belongs to Extraction run presentation (ADR-0017, ADR-0035, ADR-0036).
+    pub(crate) fn new(tally: EmittedImageTally, warnings: Vec<DocumentExtractionWarning>) -> Self {
         Self { tally, warnings }
     }
 
-    /// Appends later Image write facts, adding tallies and preserving warning order.
+    /// Returns every image emitted before the outcome ended, by purpose and role.
+    pub(crate) fn tally(&self) -> EmittedImageTally {
+        self.tally
+    }
+
+    /// Returns ordered non-fatal warnings produced before the outcome ended.
+    pub(crate) fn warnings(&self) -> &[DocumentExtractionWarning] {
+        &self.warnings
+    }
+
+    /// Appends later facts, adding tallies and preserving warning order.
     ///
     /// Private to the pipeline: the required-cover scope is the only fold of facts
     /// across invocations, so no module outside the pipeline combines them (ADR-0021).
@@ -106,7 +121,7 @@ impl ImageWriteResult {
 /// Document-local Image write failure with facts retained before the error.
 #[derive(Debug)]
 pub(crate) struct ImageWriteFailure {
-    pub(crate) partial: ImageWriteResult,
+    pub(crate) partial: DocumentExtractionFacts,
     pub(crate) error: Error,
 }
 
@@ -114,7 +129,7 @@ impl ImageWriteFailure {
     /// Creates a failure before any Image write facts have been produced.
     pub(crate) fn empty(error: impl Into<Error>) -> Self {
         Self {
-            partial: ImageWriteResult::default(),
+            partial: DocumentExtractionFacts::default(),
             error: error.into(),
         }
     }
@@ -139,7 +154,8 @@ impl std::error::Error for ImageWriteFailure {
 }
 
 /// Result of an Image write operation that retains partial facts on failure.
-pub(crate) type ImageWriteOutcome<T = ImageWriteResult> = std::result::Result<T, ImageWriteFailure>;
+pub(crate) type ImageWriteOutcome<T = DocumentExtractionFacts> =
+    std::result::Result<T, ImageWriteFailure>;
 
 /// One image Archive image discovery accepted, as image preparation receives it.
 ///
@@ -299,7 +315,7 @@ impl ImageWritePipeline {
         let mut visitor = RequiredCoverVisitor {
             pipeline: self,
             placement,
-            facts: ImageWriteResult::default(),
+            facts: DocumentExtractionFacts::default(),
         };
         if let Err(error) = attempts(&mut visitor) {
             return Err(ImageWriteFailure {
@@ -350,7 +366,7 @@ impl ImageWritePipeline {
             &self.policy.allowed_formats,
             self.policy.image_size_limit,
         );
-        let mut result = ImageWriteResult::default();
+        let mut result = DocumentExtractionFacts::default();
         result.warnings.extend(discovered.warnings);
         let image = match discovered.outcome {
             ArchiveImageDiscoveryOutcome::Accepted(image) => image,
@@ -418,7 +434,7 @@ impl ImageWritePipeline {
 pub(crate) struct RequiredCoverVisitor<'pipeline, 'placement> {
     pipeline: &'pipeline ImageWritePipeline,
     placement: &'placement OutputPlacement,
-    facts: ImageWriteResult,
+    facts: DocumentExtractionFacts,
 }
 
 impl RequiredCoverVisitor<'_, '_> {
@@ -650,7 +666,7 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
         let finished = self
             .emission
             .finish(normal_image_recorder(&mut self.facts.tally));
-        let result = self.facts.into_result();
+        let result = self.facts.into_facts();
         match finished {
             Ok(()) => Ok(result),
             Err(error) => Err(ImageWriteFailure {
@@ -663,7 +679,7 @@ impl<'policy, 'placement> ArchiveImageVisitor<'policy, 'placement> {
     /// Retains facts accumulated before a traversal or emission failure.
     fn into_failure(self, error: Error) -> ImageWriteFailure {
         ImageWriteFailure {
-            partial: self.facts.into_result(),
+            partial: self.facts.into_facts(),
             error,
         }
     }
@@ -683,9 +699,9 @@ struct NormalImageFacts {
 
 impl NormalImageFacts {
     /// Collects these facts with discovery warnings before conversion warnings, the
-    /// phase order every Image write result reports.
-    fn into_result(self) -> ImageWriteResult {
-        ImageWriteResult::new(
+    /// phase order every Document extraction facts value reports.
+    fn into_facts(self) -> DocumentExtractionFacts {
+        DocumentExtractionFacts::new(
             self.tally,
             self.discovery_warnings
                 .into_iter()

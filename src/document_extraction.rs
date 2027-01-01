@@ -6,10 +6,9 @@ mod office;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::document_extraction_warning::DocumentExtractionWarning;
 use crate::document_selection::SelectedDocument;
-use crate::emitted_image_tally::EmittedImageTally;
-use crate::image_write_pipeline::{ImageWritePipeline, ImageWriteResult};
+pub(crate) use crate::image_write_pipeline::DocumentExtractionFacts;
+use crate::image_write_pipeline::ImageWritePipeline;
 
 /// The per-run choice to extract a required EPUB cover, and its fallback.
 ///
@@ -80,11 +79,9 @@ impl DocumentExtraction {
         };
 
         match result {
-            Ok(result) => DocumentExtractionOutcome::Completed(
-                DocumentExtractionFacts::from_image_write_result(result),
-            ),
+            Ok(facts) => DocumentExtractionOutcome::Completed(facts),
             Err(failure) => DocumentExtractionOutcome::Failed {
-                facts: DocumentExtractionFacts::from_image_write_result(failure.partial),
+                facts: failure.partial,
                 error: DocumentExtractionError::from_source(failure.error),
             },
         }
@@ -125,53 +122,6 @@ impl ApplicableOutcomeFacts {
     /// Consumes the value into the destination that receives routed GIFs, if any.
     pub(crate) fn into_gif_destination(self) -> Option<PathBuf> {
         self.gif_destination
-    }
-}
-
-/// Opaque facts retained by one completed or failed Document extraction.
-///
-/// The facts are the document's Emitted image tally and its ordered Document
-/// extraction warnings, and nothing derived from them: what the document's output
-/// was for is read off the tally's normal-image and cover totals by whoever needs
-/// it (ADR-0017), and both the tally and the structured warnings live in leaf
-/// modules shared across the seam without translation (ADR-0035).
-#[derive(Debug)]
-pub(crate) struct DocumentExtractionFacts {
-    tally: EmittedImageTally,
-    warnings: Vec<DocumentExtractionWarning>,
-}
-
-impl DocumentExtractionFacts {
-    /// Hands over the pipeline's tally and structured warnings directly.
-    fn from_image_write_result(result: ImageWriteResult) -> Self {
-        Self {
-            tally: result.tally,
-            warnings: result.warnings,
-        }
-    }
-
-    /// Builds facts from a tally and Document extraction warnings, for tests that script an outcome.
-    ///
-    /// Nothing is bypassed by assembling the value directly: a tally can only grow
-    /// by recording images, so it carries no invariant left to check, and
-    /// [`DocumentExtractionWarning`] is a structured fact whose terminal wording is
-    /// owned by Extraction run presentation (ADR-0017, as amended by ADR-0035).
-    #[cfg(test)]
-    pub(crate) fn fabricated(
-        tally: EmittedImageTally,
-        warnings: Vec<DocumentExtractionWarning>,
-    ) -> Self {
-        Self { tally, warnings }
-    }
-
-    /// Returns every image this document emitted before the outcome ended, by purpose and role.
-    pub(crate) fn get_tally(&self) -> EmittedImageTally {
-        self.tally
-    }
-
-    /// Returns ordered non-fatal warnings produced before the outcome ended.
-    pub(crate) fn get_warnings(&self) -> &[DocumentExtractionWarning] {
-        &self.warnings
     }
 }
 

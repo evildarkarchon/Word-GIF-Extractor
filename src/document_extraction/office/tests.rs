@@ -25,10 +25,10 @@ fn returns_extension_fallback_warning_fact() {
     )
     .expect("DOCX extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(
-        result.warnings,
-        vec![DocumentExtractionWarning::ExtensionFallback {
+        result.warnings(),
+        &[DocumentExtractionWarning::ExtensionFallback {
             source_name: "word/media/image1.png".to_string(),
             format: ImageFormat::Png,
         }]
@@ -62,7 +62,7 @@ fn preserves_zip_order_for_numbered_outputs() {
     )
     .expect("DOCX extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 2);
+    assert_eq!(result.tally().emitted(), 2);
     assert_eq!(fs::read(output_dir.join("sample_1.png")).unwrap(), first);
     assert_eq!(fs::read(output_dir.join("sample_2.gif")).unwrap(), second);
 }
@@ -88,8 +88,12 @@ fn assert_entry_is_emitted_under_base_name(test_name: &str, entry_name: &str) {
     )
     .expect("DOCX extraction should succeed");
 
-    assert_eq!(result.tally.emitted(), 1, "{entry_name} should be emitted");
-    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(
+        result.tally().emitted(),
+        1,
+        "{entry_name} should be emitted"
+    );
+    assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     assert_eq!(
         fs::read(output_dir.join("sample.png")).unwrap(),
         MINIMAL_PNG
@@ -122,7 +126,10 @@ fn extract_office_document(
     file_name: &str,
     package: OfficePackage,
     entries: &[(&str, &[u8])],
-) -> (crate::image_write_pipeline::ImageWriteResult, Vec<String>) {
+) -> (
+    crate::image_write_pipeline::DocumentExtractionFacts,
+    Vec<String>,
+) {
     let temp_dir = temp_test_dir("office", test_name);
     let input_path = temp_dir.join(file_name);
     let output_dir = temp_dir.join("out");
@@ -154,8 +161,8 @@ fn passes_over_the_preview_thumbnail_so_a_single_image_keeps_the_singular_name()
         ],
     );
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     assert_eq!(written, ["sample.png"]);
 }
 
@@ -173,8 +180,8 @@ fn passes_over_images_outside_the_media_folder_without_warning() {
         ],
     );
 
-    assert_eq!(result.tally.emitted(), 0);
-    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.tally().emitted(), 0);
+    assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     assert!(written.is_empty(), "{written:?}");
 }
 
@@ -192,7 +199,7 @@ fn reads_a_presentation_from_its_own_media_folder() {
         ],
     );
 
-    assert_eq!(result.tally.emitted(), 1);
+    assert_eq!(result.tally().emitted(), 1);
     assert_eq!(written, ["sample.png"]);
 }
 
@@ -215,7 +222,7 @@ fn reads_an_opendocument_file_from_pictures_and_passes_over_its_thumbnail() {
         ],
     );
 
-    assert_eq!(result.tally.emitted(), 1);
-    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.tally().emitted(), 1);
+    assert!(result.warnings().is_empty(), "{:?}", result.warnings());
     assert_eq!(written, ["sample.png"]);
 }
