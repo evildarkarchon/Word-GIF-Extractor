@@ -57,11 +57,15 @@ word-image-extractor book.epub -f png,jpg
 | `-r, --recursive`     | Recursively search directories for supported documents            |
 | `-f, --formats <FMT>` | Comma-separated list of formats to extract: `jpg` (or `jpeg`), `png`, `gif`, `bmp`, `tiff` (or `tif`), `svg`, `wmf`, `emf`, `webp`, `ico`. An unrecognized name is an error and nothing runs |
 | `-g, --gif-only`      | Extract GIF images only. Cannot be combined with `--formats` or `--convert` |
+| `-G, --gif-output <DIR>` | Separate output directory for GIF files; routes every GIF in its original bytes before conversion is considered |
 | `--title <TEXT>`      | Extract only EPUBs whose title contains `TEXT`, ignoring case; non-EPUB inputs are skipped. See [EPUB Filters](#epub-filters) |
 | `--author <TEXT>`     | Extract only EPUBs whose author contains `TEXT`, ignoring case; non-EPUB inputs are skipped |
-| `--cover-only`        | Extract EPUB cover images only; non-EPUB inputs are skipped       |
+| `-c, --cover-only`    | Extract EPUB cover images only; non-EPUB inputs are skipped       |
 | `--cover-fallback`    | With `--cover-only`, extract an EPUB's images when no cover is written, including when `--formats` filters it out |
 | `--keep-duplicates`   | Extract every EPUB, even when several declare the same book       |
+| `-C, --convert <FMT>` | Convert extracted images to `jpg`, `png`, or `webp`. Cannot be combined with `--gif-only`. See [Conversion](#conversion) |
+| `-q, --quality <1-100>` | JPEG/WebP encoding quality override (`1`–`100`, default `85`). Requires `--convert`; cannot be combined with `--lossless` or `--convert png` |
+| `-L, --lossless`      | Use lossless WebP encoding instead of lossy. Requires `--convert webp`; cannot be combined with `--quality` |
 | `--max-image-size <SIZE>` | Skip, with a warning, any image larger than `SIZE` (default `256M`). See [Image Size Limit](#image-size-limit) |
 
 ## Supported Documents
@@ -105,7 +109,7 @@ Use `--convert jpg`, `--convert png`, or `--convert webp` to encode extracted im
 
 When an image already matches the conversion target, its original bytes are preserved unless an encoding setting was explicit. JPEG and WebP are re-encoded when `--quality` is supplied, WebP is re-encoded when `--lossless` is supplied, and matching PNG files are always preserved.
 
-An image that cannot be converted, because its format is not supported for conversion (such as SVG) or its data cannot be decoded, is kept in its original format, with a warning naming the image. An animated GIF is kept the same way: every conversion target holds one still image, so converting it would keep only its first frame. A GIF with a single frame is converted as usual. The same applies to an EPUB cover with `--cover-only`: a cover that cannot be converted is kept in its original format, still counts as the cover, and is counted among the summary's skipped conversions.
+An image that cannot be converted, because its format is not supported for conversion (such as SVG) or its data cannot be decoded, is kept in its original format, with a warning naming the image. An animated GIF is kept the same way: every conversion target holds one still image, so converting it would keep only its first frame. A GIF with a single frame is converted as usual. The same applies to an EPUB cover with `--cover-only`: a cover that cannot be converted is kept in its original format, still counts as the cover, and is counted among the summary's skipped conversions. With `--gif-output`, every GIF is routed in its original bytes before conversion is considered.
 
 ## Image Size Limit
 
