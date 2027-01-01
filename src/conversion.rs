@@ -74,6 +74,17 @@ enum ConversionMode {
     WebpLossless,
 }
 
+impl ConversionMode {
+    /// Returns the canonical Image format produced by this mode.
+    fn target_format(self) -> ImageFormat {
+        match self {
+            Self::Jpeg { .. } => ImageFormat::Jpg,
+            Self::Png => ImageFormat::Png,
+            Self::WebpLossy { .. } | Self::WebpLossless => ImageFormat::Webp,
+        }
+    }
+}
+
 /// A validated target encoding and its matching-source preservation behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConversionPolicy {
@@ -170,20 +181,34 @@ impl ConversionPolicy {
             return Ok(ConversionOutcome::AnimatedSource(source_format));
         }
 
-        let (format, quality, lossless) = match self.mode {
-            ConversionMode::Jpeg { quality, .. } => (CodecTarget::Jpg, quality, false),
-            ConversionMode::Png => (CodecTarget::Png, DEFAULT_QUALITY, false),
-            ConversionMode::WebpLossy { quality, .. } => (CodecTarget::Webp, quality, false),
-            ConversionMode::WebpLossless => (CodecTarget::Webp, DEFAULT_QUALITY, true),
+        // Stage 1 - Decode: detect format from magic bytes and decode
+        let img = match image::load_from_memory(data) {
+            Ok(img) => img,
+            Err(ImageError::Unsupported(_)) => {
+                return Ok(ConversionOutcome::UnsupportedSource(source_format));
+            }
+            Err(e) => return Err(e).context("Failed to decode image"),
         };
 
-        match convert_image(data, format, quality, lossless)? {
-            Some(converted_bytes) => Ok(ConversionOutcome::Converted(
-                converted_bytes,
-                self.target_format(),
-            )),
-            None => Ok(ConversionOutcome::UnsupportedSource(source_format)),
-        }
+        // Stage 2 & 3 - Alpha compositing (JPEG only) and Encode
+        let encoded = match self.mode {
+            ConversionMode::Jpeg { quality, .. } => {
+                let img_for_encode = if img.color().has_alpha() {
+                    composite_on_white(&img)
+                } else {
+                    img
+                };
+                encode_jpeg(&img_for_encode, quality)?
+            }
+            ConversionMode::Png => encode_png(&img)?,
+            ConversionMode::WebpLossy { quality, .. } => encode_webp_lossy(&img, quality)?,
+            ConversionMode::WebpLossless => encode_webp_lossless(&img)?,
+        };
+
+        Ok(ConversionOutcome::Converted(
+            encoded,
+            self.mode.target_format(),
+        ))
     }
 
     /// Decides from the source Image format alone whether this policy keeps the
@@ -201,7 +226,7 @@ impl ConversionPolicy {
         &self,
         source_format: ImageFormat,
     ) -> Option<ConversionOutcome> {
-        if source_format == self.target_format() && self.preserves_matching_source() {
+        if source_format == self.mode.target_format() && self.preserves_matching_source() {
             return Some(ConversionOutcome::PreservedMatchingSource);
         }
 
@@ -210,15 +235,6 @@ impl ConversionPolicy {
         }
 
         None
-    }
-
-    /// Returns the canonical Image format produced by this policy.
-    fn target_format(&self) -> ImageFormat {
-        match self.mode {
-            ConversionMode::Jpeg { .. } => ImageFormat::Jpg,
-            ConversionMode::Png => ImageFormat::Png,
-            ConversionMode::WebpLossy { .. } | ConversionMode::WebpLossless => ImageFormat::Webp,
-        }
     }
 
     /// Returns whether matching source bytes should bypass codec work.
@@ -234,61 +250,6 @@ impl ConversionPolicy {
             ConversionMode::WebpLossless => false,
         }
     }
-}
-
-/// Target format used by the private codec implementation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CodecTarget {
-    /// JPEG output (lossy, quality 1-100)
-    Jpg,
-    /// PNG output (lossless, preserves transparency)
-    Png,
-    /// WebP output (lossy by default, lossless optional)
-    Webp,
-}
-
-/// Converts image bytes from one format to another.
-///
-/// Takes raw image bytes, decodes them, and re-encodes to the target format.
-/// Returns `Ok(Some(bytes))` on success, `Ok(None)` for unsupported source
-/// formats, or `Err` for corrupt/undecodable data.
-///
-/// The `quality` parameter controls JPEG and lossy WebP output (1-100).
-/// It is ignored for PNG (lossless).
-fn convert_image(
-    data: &[u8],
-    format: CodecTarget,
-    quality: u8,
-    lossless: bool,
-) -> Result<Option<Vec<u8>>> {
-    // Stage 1 - Decode: detect format from magic bytes and decode
-    let img = match image::load_from_memory(data) {
-        Ok(img) => img,
-        Err(ImageError::Unsupported(_)) => return Ok(None),
-        Err(e) => return Err(e).context("Failed to decode image"),
-    };
-
-    // Stage 2 & 3 - Alpha compositing (JPEG only) and Encode
-    let encoded = match format {
-        CodecTarget::Jpg => {
-            let img_for_encode = if img.color().has_alpha() {
-                composite_on_white(&img)
-            } else {
-                img
-            };
-            encode_jpeg(&img_for_encode, quality)?
-        }
-        CodecTarget::Png => encode_png(&img)?,
-        CodecTarget::Webp => {
-            if lossless {
-                encode_webp_lossless(&img)?
-            } else {
-                encode_webp_lossy(&img, quality)?
-            }
-        }
-    };
-
-    Ok(Some(encoded))
 }
 
 /// Returns whether `data` is a GIF that holds more than one frame.
